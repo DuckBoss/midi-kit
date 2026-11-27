@@ -1,28 +1,33 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 	"os"
 	"text/tabwriter"
 
+	"github.com/urfave/cli/v2"
+
 	"github.com/jason/midi-cli/internal/summary"
 )
 
-func cmdInfo(args []string) error {
-	fs := flag.NewFlagSet("info", flag.ContinueOnError)
-	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "usage: midi-cli info <file.mid>")
+func infoCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "info",
+		Usage:     "show file header, tempo and duration",
+		UsageText: "midi-cli info <file.mid>",
+		ArgsUsage: "<file.mid>",
+		Action: func(c *cli.Context) error {
+			if c.NArg() != 1 {
+				_ = cli.ShowSubcommandHelp(c)
+				return fmt.Errorf("expected exactly one MIDI file")
+			}
+			return cmdInfo(c.Args().First())
+		},
 	}
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 1 {
-		fs.Usage()
-		return fmt.Errorf("expected exactly one MIDI file")
-	}
+}
 
-	f, err := summary.Load(fs.Arg(0))
+func cmdInfo(path string) error {
+	f, err := summary.Load(path)
 	if err != nil {
 		return err
 	}

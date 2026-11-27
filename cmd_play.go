@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"math"
 	"os"
@@ -15,6 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/urfave/cli/v2"
 	"gitlab.com/gomidi/midi/v2"
 	"gitlab.com/gomidi/midi/v2/drivers"
 
@@ -24,67 +24,92 @@ import (
 	"github.com/jason/midi-cli/internal/timeline"
 )
 
-func cmdPlay(args []string) error {
-	fs := flag.NewFlagSet("play", flag.ContinueOnError)
-	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), `usage: midi-cli play [flags] <file.mid>
+// playOptions holds the validated command-line options for play.
+type playOptions struct {
+	Port    string
+	Synth   synth.Options
+	Tracks  string
+	Speed   float64
+	DryRun  bool
+	Verbose bool
+	Limit   int
+	Path    string
+}
 
-flags:
-  --port NAME         send to an existing MIDI port by name or number
-  --soundfont PATH    SoundFont to use with automatic FluidSynth playback
-  --bank-select MODE  FluidSynth bank selection (e.g. mma for OSRS)
-  --tracks LIST       tracks to play, e.g. 1,3 or 1-3 (default: all)
-  --speed N           playback speed multiplier (default 1.0)
-  --dry-run           print scheduled events without starting a synth or sending MIDI
-  --verbose           print every message while playing
-  --limit N           max events printed by --dry-run, 0 = all (default 200)
+func playCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "play",
+		Usage:     "play a MIDI file via FluidSynth (Linux) or a MIDI port",
+		UsageText: "midi-cli play [flags] <file.mid>",
+		ArgsUsage: "<file.mid>",
+		Description: `With a MIDI-enabled build on Linux, omitting --port starts FluidSynth and uses
+your default audio output.`,
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "port", Usage: "send to an existing MIDI port by name or number"},
+			&cli.StringFlag{Name: "soundfont", Usage: "SoundFont for automatic FluidSynth playback"},
+			&cli.StringFlag{Name: "bank-select", Usage: "FluidSynth bank selection (e.g. mma for OSRS)"},
+			&cli.StringFlag{Name: "tracks", Usage: "tracks to play, e.g. 1,3 or 1-3 (default: all)"},
+			&cli.Float64Flag{Name: "speed", Value: 1.0, Usage: "playback speed multiplier"},
+			&cli.BoolFlag{Name: "dry-run", Usage: "print events without sending MIDI", DisableDefaultText: true},
+			&cli.BoolFlag{Name: "verbose", Usage: "print every message while playing", DisableDefaultText: true},
+			&cli.IntFlag{Name: "limit", Value: 200, Usage: "max events printed by --dry-run, 0 = all"},
+		},
+		Action: func(c *cli.Context) error {
+			if c.NArg() != 1 {
+				_ = cli.ShowSubcommandHelp(c)
+				return fmt.Errorf("expected exactly one MIDI file")
+			}
+			opts := playOptions{
+				Port: c.String("port"),
+				Synth: synth.Options{
+					SoundFont:  c.String("soundfont"),
+					BankSelect: c.String("bank-select"),
+				},
+				Tracks:  c.String("tracks"),
+				Speed:   c.Float64("speed"),
+				DryRun:  c.Bool("dry-run"),
+				Verbose: c.Bool("verbose"),
+				Limit:   c.Int("limit"),
+				Path:    c.Args().First(),
+			}
+			if err := opts.validate(); err != nil {
+				return err
+			}
+			return cmdPlay(opts)
+		},
+	}
+}
 
-With a MIDI-enabled build on Linux, omitting --port starts FluidSynth and uses
-your default audio output.`)
-	}
-	port := fs.String("port", "", "output port name or number")
-	var synthOptions synth.Options
-	fs.StringVar(&synthOptions.SoundFont, "soundfont", "", "SoundFont for automatic FluidSynth playback")
-	fs.StringVar(&synthOptions.BankSelect, "bank-select", "", "FluidSynth bank selection mode")
-	trackSpec := fs.String("tracks", "", "tracks to play, e.g. 1,3 or 1-3")
-	speed := fs.Float64("speed", 1.0, "playback speed multiplier")
-	dryRun := fs.Bool("dry-run", false, "print events without sending MIDI")
-	verbose := fs.Bool("verbose", false, "print every message while playing")
-	limit := fs.Int("limit", 200, "max events printed by --dry-run, 0 = all")
-
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 1 {
-		fs.Usage()
-		return fmt.Errorf("expected exactly one MIDI file")
-	}
-	if *speed <= 0 || math.IsNaN(*speed) || math.IsInf(*speed, 0) {
+// validate checks the playback options without touching a MIDI file or driver.
+func (opts playOptions) validate() error {
+	if opts.Speed <= 0 || math.IsNaN(opts.Speed) || math.IsInf(opts.Speed, 0) {
 		return fmt.Errorf("--speed must be a positive number")
 	}
-	if *limit < 0 {
+	if opts.Limit < 0 {
 		return fmt.Errorf("--limit must be >= 0")
 	}
-	if err := synthOptions.Validate(); err != nil {
+	if err := opts.Synth.Validate(); err != nil {
 		return fmt.Errorf("--bank-select: %w", err)
 	}
-	if *port != "" && synthOptions.SoundFont != "" {
+	if opts.Port != "" && opts.Synth.SoundFont != "" {
 		return fmt.Errorf("--soundfont cannot be used with --port")
 	}
-	if *port != "" && synthOptions.BankSelect != "" {
+	if opts.Port != "" && opts.Synth.BankSelect != "" {
 		return fmt.Errorf("--bank-select cannot be used with --port")
 	}
-	path := fs.Arg(0)
+	return nil
+}
 
-	if !driver.Active() && !*dryRun {
+func cmdPlay(opts playOptions) error {
+	if !driver.Active() && !opts.DryRun {
 		return errors.New("cannot play: " + driver.Hint())
 	}
 
-	s, err := midifile.Read(path)
+	s, err := midifile.Read(opts.Path)
 	if err != nil {
 		return err
 	}
-	selected, err := timeline.ParseTracks(*trackSpec, len(s.Tracks))
+	selected, err := timeline.ParseTracks(opts.Tracks, len(s.Tracks))
 	if err != nil {
 		return err
 	}
@@ -93,15 +118,15 @@ your default audio output.`)
 		return err
 	}
 	if len(tl.Events) == 0 {
-		if *dryRun {
+		if opts.DryRun {
 			fmt.Println("No playable events in the selected tracks.")
 			return nil
 		}
 		return fmt.Errorf("no playable events in the selected tracks")
 	}
 
-	if *dryRun {
-		printTimeline(tl, *limit)
+	if opts.DryRun {
+		printTimeline(tl, opts.Limit)
 		return nil
 	}
 
@@ -110,8 +135,8 @@ your default audio output.`)
 
 	var out drivers.Out
 	var managed *synth.Session
-	if *port == "" && synth.Supported() {
-		managed, err = synth.Start(ctx, synthOptions)
+	if opts.Port == "" && synth.Supported() {
+		managed, err = synth.Start(ctx, opts.Synth)
 		if err != nil {
 			if ctx.Err() != nil {
 				fmt.Println("Stopped.")
@@ -134,13 +159,13 @@ your default audio output.`)
 		}()
 		ctx = playCtx
 	} else {
-		if synthOptions.SoundFont != "" {
+		if opts.Synth.SoundFont != "" {
 			return fmt.Errorf("--soundfont requires automatic FluidSynth playback on Linux")
 		}
-		if synthOptions.BankSelect != "" {
+		if opts.Synth.BankSelect != "" {
 			return fmt.Errorf("--bank-select requires automatic FluidSynth playback on Linux")
 		}
-		out, err = findOut(*port)
+		out, err = findOut(opts.Port)
 		if err != nil {
 			return err
 		}
@@ -169,7 +194,7 @@ your default audio output.`)
 		destination = "FluidSynth"
 	}
 	fmt.Printf("Playing %s (%s) on %q — %d events, %s (Ctrl-C to stop)\n",
-		path, scope, destination, len(tl.Events), formatDuration(tl.Duration))
+		opts.Path, scope, destination, len(tl.Events), formatDuration(tl.Duration))
 
 	start := time.Now()
 	for _, ev := range tl.Events {
@@ -179,7 +204,7 @@ your default audio output.`)
 		default:
 		}
 
-		target := time.Duration(float64(ev.At) / *speed)
+		target := time.Duration(float64(ev.At) / opts.Speed)
 		if wait := time.Until(start.Add(target)); wait > 0 {
 			timer := time.NewTimer(wait)
 			select {
@@ -194,7 +219,7 @@ your default audio output.`)
 			silence(out, used)
 			return fmt.Errorf("sending MIDI: %w", err)
 		}
-		if *verbose {
+		if opts.Verbose {
 			fmt.Printf("[%s] track %d  %s\n", ev.At.Round(time.Millisecond), ev.Track, describe(ev.Msg))
 		}
 	}

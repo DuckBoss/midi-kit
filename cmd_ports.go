@@ -1,27 +1,30 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 
+	"github.com/urfave/cli/v2"
 	"gitlab.com/gomidi/midi/v2"
 
 	"github.com/jason/midi-cli/internal/driver"
 )
 
-func cmdPorts(args []string) error {
-	fs := flag.NewFlagSet("ports", flag.ContinueOnError)
-	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "usage: midi-cli ports")
+func portsCommand() *cli.Command {
+	return &cli.Command{
+		Name:      "ports",
+		Usage:     "list MIDI output ports",
+		UsageText: "midi-cli ports",
+		Action: func(c *cli.Context) error {
+			if c.NArg() != 0 {
+				_ = cli.ShowSubcommandHelp(c)
+				return fmt.Errorf("ports takes no arguments")
+			}
+			return cmdPorts()
+		},
 	}
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 0 {
-		fs.Usage()
-		return fmt.Errorf("ports takes no arguments")
-	}
+}
 
+func cmdPorts() error {
 	fmt.Printf("Driver: %s\n", driver.Name())
 	if !driver.Active() {
 		fmt.Println()
