@@ -191,6 +191,20 @@ func TestCLIRootHelp(t *testing.T) {
 			requireExit(t, result, 0)
 			requireStderrEmpty(t, result)
 			requireRootUsage(t, result)
+			requireStdoutContains(t, result, "--version")
+		})
+	}
+}
+
+func TestCLIVersion(t *testing.T) {
+	for _, arg := range []string{"version", "--version", "-v"} {
+		t.Run(arg, func(t *testing.T) {
+			result := runCLI(t, arg)
+			requireExit(t, result, 0)
+			requireStderrEmpty(t, result)
+			if want := "midi-cli version " + version + "\n"; result.stdout != want {
+				t.Fatalf("stdout = %q, want %q", result.stdout, want)
+			}
 		})
 	}
 }
@@ -231,6 +245,9 @@ func TestCLICommandHelp(t *testing.T) {
 		},
 		{
 			command: "ports",
+		},
+		{
+			command: "version",
 		},
 		{
 			command:    "play",
@@ -299,6 +316,11 @@ func TestCLIArgumentErrors(t *testing.T) {
 			name:   "ports extra arguments",
 			args:   []string{"ports", "extra"},
 			stderr: []string{"ports", "argument"},
+		},
+		{
+			name:   "version extra arguments",
+			args:   []string{"version", "extra"},
+			stderr: []string{"version takes no arguments"},
 		},
 	})
 }

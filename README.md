@@ -12,6 +12,7 @@ From the project directory:
 
 ```sh
 go build -o midi-cli .
+./midi-cli --version
 ./midi-cli info testdata/demo.mid
 ./midi-cli tracks testdata/demo.mid
 ./midi-cli play --dry-run --tracks 1,3 --limit 12 testdata/demo.mid
@@ -25,6 +26,7 @@ playback flags before the filename.
 
 `midi-cli help` and `midi-cli help <command>` print help to stdout;
 `<command> --help` prints that command's help to stderr.
+`midi-cli version` and `midi-cli --version` (or `-v`) print the same version.
 
 ## Play on Linux
 
@@ -61,6 +63,7 @@ local package:
 sudo dnf install rpm-build golang gcc-c++ alsa-lib-devel
 ./packaging/fedora/build-rpm.sh
 sudo dnf install ./dist/midi-cli-*.rpm
+midi-cli --version
 midi-cli play /path/to/your.mid
 ```
 

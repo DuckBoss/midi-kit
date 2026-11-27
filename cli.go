@@ -24,7 +24,7 @@ func newApp() *cli.App {
 
 Run "midi-cli help <command>" for command help.`,
 		Description:     "MIDI driver: " + driver.Name(),
-		HideVersion:     true,
+		Version:         version,
 		Writer:          os.Stdout,
 		ErrWriter:       os.Stderr,
 		CommandNotFound: helpTopicNotFound,
@@ -39,6 +39,7 @@ Run "midi-cli help <command>" for command help.`,
 			tracksCommand(),
 			playCommand(),
 			portsCommand(),
+			versionCommand(),
 		},
 	}
 }

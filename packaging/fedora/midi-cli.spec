@@ -41,7 +41,7 @@ at runtime.
 export GOFLAGS=
 CGO_ENABLED=1 GOTOOLCHAIN=local \
     go build -buildvcs=false -mod=readonly -trimpath -tags midi \
-    -ldflags='-s -w' -o midi-cli .
+    -ldflags='-s -w -X main.version=%{version}' -o midi-cli .
 
 %install
 install -D -m 0755 midi-cli %{buildroot}%{_bindir}/midi-cli
