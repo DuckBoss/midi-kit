@@ -15,13 +15,21 @@ The build script checks these tools but never installs system packages.
 
 ## Build
 
-Run one entry point, either from the project root or from this directory:
+From the project root:
 
 ```sh
-packaging/fedora/build-rpm.sh [OUTPUT_DIR]
+packaging/fedora/build-rpm.sh
 ```
 
-`OUTPUT_DIR` defaults to `<project>/dist`. The script reports the RPM path on
+From this directory:
+
+```sh
+./build-rpm.sh
+```
+
+The script writes the RPM to `<project>/dist` by default. To choose another
+output directory, pass it as the only argument; from this directory, for
+example, `./build-rpm.sh /tmp/midi-rpms`. The script reports the RPM path on
 success. It builds in a fresh scratch directory under `/tmp/opencode` (override
 the parent with `MIDI_CLI_RPM_SCRATCH`) and copies only the resulting RPM to the
 output directory.
@@ -39,11 +47,17 @@ backend and needs the C++ compiler and ALSA development files at build time.
 - Installs `/usr/bin/midi-cli`.
 - Installs `README.md` under `/usr/share/doc/midi-cli/`.
 - Declares hard runtime requirements on `fluidsynth` and
-  `fluid-soundfont-gm`, so `dnf install ./midi-cli-*.rpm` pulls both from the
-  configured repositories.
-- Does not bundle FluidSynth, a SoundFont, Go module sources, or any other
-  upstream binary/sample. It is not a self-contained or offline package.
+  `fluid-soundfont-gm` (the General MIDI SoundFont). These are real package
+  `Requires:` entries, not bundled files; the build script does not install
+  them, and `dnf install ./midi-cli-*.rpm` resolves both from the configured
+  repositories.
+- Does not bundle FluidSynth, a SoundFont, `testdata/demo.mid`, Go module
+  sources, or any other upstream binary/sample. It is not a self-contained or
+  offline package.
 - Does not install a service or start anything at package-install time.
+
+To smoke-test the installed CLI, use your own MIDI file or run it from a
+checkout where `testdata/demo.mid` exists.
 
 ## Verify the result
 

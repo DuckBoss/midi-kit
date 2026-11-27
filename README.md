@@ -23,6 +23,9 @@ Use `--tracks 1,3` or `--tracks 1-3` to limit playback, or omit the flag to play
 all tracks. Tempo changes still apply when their track isn't selected. Put
 playback flags before the filename.
 
+`midi-cli help` and `midi-cli help <command>` print help to stdout;
+`<command> --help` prints that command's help to stderr.
+
 ## Play on Linux
 
 With a playback-enabled build, run:
@@ -51,17 +54,20 @@ applies to the managed FluidSynth process, not an explicit `--port`.
 
 ### Install the Fedora RPM
 
-From the project directory, build and install the local package:
+From the project directory, install the build prerequisites and build the
+local package:
 
 ```sh
 sudo dnf install rpm-build golang gcc-c++ alsa-lib-devel
-packaging/fedora/build-rpm.sh
+./packaging/fedora/build-rpm.sh
 sudo dnf install ./dist/midi-cli-*.rpm
-midi-cli play testdata/demo.mid
+midi-cli play /path/to/your.mid
 ```
 
-DNF installs FluidSynth and the General MIDI SoundFont as dependencies.
-Nothing needs to run in a separate terminal. See the
+To try the demo, run `midi-cli play testdata/demo.mid` from the checkout; the
+demo file is not installed by the RPM. The package declares dependencies on the
+`fluidsynth` and `fluid-soundfont-gm` packages, so DNF installs both with the
+RPM; neither is bundled. Nothing needs to run in a separate terminal. See the
 [packaging notes](packaging/fedora/README.md) for build requirements and details.
 
 ### Build from source
@@ -117,5 +123,10 @@ This build won't start without a compatible helper, even for `--help` or
 
 ```sh
 go test ./...
+CGO_ENABLED=1 go test -tags midi ./...
 go run ./testdata/generate  # regenerate testdata/demo.mid
 ```
+
+The tagged run uses the RtMidi backend and needs the build prerequisites
+described above. The no-driver `ports` test is skipped when a MIDI driver is
+compiled in.
