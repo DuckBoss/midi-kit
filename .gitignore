@@ -1,0 +1,7 @@
+# Builds
+/midi-cli
+/midi-cli.exe
+/dist/
+
+# Test data
+**/.test/
