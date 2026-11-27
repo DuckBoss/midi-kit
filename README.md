@@ -38,6 +38,17 @@ your default PulseAudio or PipeWire-Pulse output. It uses the system General
 MIDI SoundFont unless you pass `--soundfont PATH`. Listing ports and dry runs
 do not start FluidSynth.
 
+For MIDI files that address SoundFont banks with both bank-select controllers
+(such as Old School RuneScape exports), pass `--bank-select mma` with their
+SoundFont:
+
+```sh
+midi-cli play --bank-select mma --soundfont "OSRS.sf2" "Track.mid"
+```
+
+Omitting `--bank-select` keeps FluidSynth's configured mode. The flag only
+applies to the managed FluidSynth process, not an explicit `--port`.
+
 ### Install the Fedora RPM
 
 From the project directory, build and install the local package:

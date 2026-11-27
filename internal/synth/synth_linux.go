@@ -67,15 +67,17 @@ func defaultEnvironment() *startEnvironment {
 // Start launches a private FluidSynth for playback and waits for its ALSA
 // sequencer port to become visible through gomidi's active driver.
 //
-// If soundfont is empty, a system-wide General MIDI SoundFont is used. The
-// returned Session.Port is closed; the caller owns opening and closing it.
-func Start(ctx context.Context, soundfont string) (*Session, error) {
-	return startWith(ctx, soundfont, defaultEnvironment())
+// The returned Session.Port is closed; the caller owns opening and closing it.
+func Start(ctx context.Context, opts Options) (*Session, error) {
+	return startWith(ctx, opts, defaultEnvironment())
 }
 
-func startWith(ctx context.Context, soundfont string, env *startEnvironment) (*Session, error) {
+func startWith(ctx context.Context, opts Options, env *startEnvironment) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("starting FluidSynth: %w", err)
+	}
+	if err := opts.Validate(); err != nil {
+		return nil, err
 	}
 
 	fluid, err := env.lookPath("fluidsynth")
@@ -86,14 +88,14 @@ Install it (Fedora: sudo dnf install fluidsynth; Debian/Ubuntu: sudo apt install
 or select an existing synthesizer MIDI port instead`)
 	}
 
-	sf, err := resolveSoundfont(soundfont, env.defaults)
+	sf, err := resolveSoundfont(opts.SoundFont, env.defaults)
 	if err != nil {
 		return nil, err
 	}
 
 	name := uniquePortName()
 	readyMarker := name + "-ready"
-	cfgPath, err := writePrivateConfig(env.configDir, name)
+	cfgPath, err := writePrivateConfig(env.configDir, name, opts.BankSelect)
 	if err != nil {
 		return nil, fmt.Errorf("creating private FluidSynth config: %w", err)
 	}
@@ -103,9 +105,8 @@ or select an existing synthesizer MIDI port instead`)
 
 	// FluidSynth loads the system and user config files before an explicit
 	// -f file, in both its early and late config passes. The private -f file
-	// is therefore last and wins over implicit midi.portname,
-	// midi.autoconnect and synth.midi-channels settings. -i is deliberately
-	// omitted so the interactive shell (and thus the readiness echo) runs.
+	// is therefore last and pins the port, channel count and any requested
+	// bank mode. -i is omitted so the interactive shell and readiness echo run.
 	args := []string{
 		"-q",
 		"-a", "pulseaudio",
@@ -216,13 +217,16 @@ func checkSoundfont(path string) error {
 // writePrivateConfig creates a 0600 command config that pins the settings an
 // implicit ~/.fluidsynth or /etc/fluidsynth.conf could otherwise override.
 // The caller must remove the returned path.
-func writePrivateConfig(dir, name string) (string, error) {
+func writePrivateConfig(dir, name, bankSelect string) (string, error) {
 	f, err := os.CreateTemp(dir, "midi-cli-*.cfg")
 	if err != nil {
 		return "", err
 	}
 	path := f.Name()
 	content := fmt.Sprintf("set midi.portname %s\nset midi.autoconnect 0\nset synth.midi-channels 16\n", name)
+	if bankSelect != "" {
+		content += "set synth.midi-bank-select " + bankSelect + "\n"
+	}
 	if _, err := io.WriteString(f, content); err != nil {
 		_ = f.Close()
 		_ = os.Remove(path)

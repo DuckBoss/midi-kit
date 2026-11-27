@@ -13,7 +13,7 @@ import (
 func Supported() bool { return false }
 
 // Start is unavailable outside Linux.
-func Start(context.Context, string) (*Session, error) {
+func Start(context.Context, Options) (*Session, error) {
 	return nil, errors.New("automatic FluidSynth playback is only supported on Linux")
 }
 

@@ -30,19 +30,22 @@ func cmdPlay(args []string) error {
 		fmt.Fprintln(fs.Output(), `usage: midi-cli play [flags] <file.mid>
 
 flags:
-  --port NAME       send to an existing MIDI port by name or number
-  --soundfont PATH  SoundFont to use with automatic FluidSynth playback
-  --tracks LIST     tracks to play, e.g. 1,3 or 1-3 (default: all)
-  --speed N         playback speed multiplier (default 1.0)
-  --dry-run         print scheduled events without starting a synth or sending MIDI
-  --verbose         print every message while playing
-  --limit N         max events printed by --dry-run, 0 = all (default 200)
+  --port NAME         send to an existing MIDI port by name or number
+  --soundfont PATH    SoundFont to use with automatic FluidSynth playback
+  --bank-select MODE  FluidSynth bank selection (e.g. mma for OSRS)
+  --tracks LIST       tracks to play, e.g. 1,3 or 1-3 (default: all)
+  --speed N           playback speed multiplier (default 1.0)
+  --dry-run           print scheduled events without starting a synth or sending MIDI
+  --verbose           print every message while playing
+  --limit N           max events printed by --dry-run, 0 = all (default 200)
 
 With a MIDI-enabled build on Linux, omitting --port starts FluidSynth and uses
 your default audio output.`)
 	}
 	port := fs.String("port", "", "output port name or number")
-	soundfont := fs.String("soundfont", "", "SoundFont for automatic FluidSynth playback")
+	var synthOptions synth.Options
+	fs.StringVar(&synthOptions.SoundFont, "soundfont", "", "SoundFont for automatic FluidSynth playback")
+	fs.StringVar(&synthOptions.BankSelect, "bank-select", "", "FluidSynth bank selection mode")
 	trackSpec := fs.String("tracks", "", "tracks to play, e.g. 1,3 or 1-3")
 	speed := fs.Float64("speed", 1.0, "playback speed multiplier")
 	dryRun := fs.Bool("dry-run", false, "print events without sending MIDI")
@@ -62,8 +65,14 @@ your default audio output.`)
 	if *limit < 0 {
 		return fmt.Errorf("--limit must be >= 0")
 	}
-	if *port != "" && *soundfont != "" {
+	if err := synthOptions.Validate(); err != nil {
+		return fmt.Errorf("--bank-select: %w", err)
+	}
+	if *port != "" && synthOptions.SoundFont != "" {
 		return fmt.Errorf("--soundfont cannot be used with --port")
+	}
+	if *port != "" && synthOptions.BankSelect != "" {
+		return fmt.Errorf("--bank-select cannot be used with --port")
 	}
 	path := fs.Arg(0)
 
@@ -102,7 +111,7 @@ your default audio output.`)
 	var out drivers.Out
 	var managed *synth.Session
 	if *port == "" && synth.Supported() {
-		managed, err = synth.Start(ctx, *soundfont)
+		managed, err = synth.Start(ctx, synthOptions)
 		if err != nil {
 			if ctx.Err() != nil {
 				fmt.Println("Stopped.")
@@ -125,8 +134,11 @@ your default audio output.`)
 		}()
 		ctx = playCtx
 	} else {
-		if *soundfont != "" {
+		if synthOptions.SoundFont != "" {
 			return fmt.Errorf("--soundfont requires automatic FluidSynth playback on Linux")
+		}
+		if synthOptions.BankSelect != "" {
+			return fmt.Errorf("--bank-select requires automatic FluidSynth playback on Linux")
 		}
 		out, err = findOut(*port)
 		if err != nil {

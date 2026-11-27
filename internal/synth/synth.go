@@ -18,6 +18,22 @@ import (
 
 const defaultCloseTimeout = 2 * time.Second
 
+// Options configures a private FluidSynth session.
+type Options struct {
+	SoundFont  string // Empty uses a system General MIDI SoundFont.
+	BankSelect string // Empty leaves FluidSynth's configured bank mode unchanged.
+}
+
+// Validate checks the bank mode before it is written to the private config.
+func (opts Options) Validate() error {
+	switch opts.BankSelect {
+	case "", "gm", "gm2", "gs", "xg", "mma":
+		return nil
+	default:
+		return fmt.Errorf("invalid mode %q; use gm, gm2, gs, xg, or mma", opts.BankSelect)
+	}
+}
+
 // Session is a running private FluidSynth process and the MIDI port it
 // exposes.
 type Session struct {

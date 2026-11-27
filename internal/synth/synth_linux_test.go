@@ -192,7 +192,7 @@ func TestStartSucceedsWithPinnedConfigAndCloseRequestsQuit(t *testing.T) {
 		}, nil
 	}
 
-	session, err := startWith(context.Background(), sf, env)
+	session, err := startWith(context.Background(), Options{SoundFont: sf}, env)
 	if err != nil {
 		t.Fatalf("startWith: %v", err)
 	}
@@ -267,6 +267,21 @@ func TestStartSucceedsWithPinnedConfigAndCloseRequestsQuit(t *testing.T) {
 	assertConfigDirEmpty(t, env.configDir)
 }
 
+func TestStartPinsRequestedBankSelect(t *testing.T) {
+	env, call := testEnvironment(t, "ready-shell")
+	env.outs = func() ([]drivers.Out, error) {
+		return []drivers.Out{&fakePort{name: "FLUID Synth:" + call.portName()}}, nil
+	}
+	session, err := startWith(context.Background(), Options{SoundFont: writeSoundfont(t), BankSelect: "mma"}, env)
+	if err != nil {
+		t.Fatalf("startWith: %v", err)
+	}
+	defer session.Close()
+	if !strings.Contains(string(call.configData), "\nset synth.midi-bank-select mma\n") {
+		t.Fatalf("bank mode missing from private config: %q", call.configData)
+	}
+}
+
 func TestStartRequiresReadyMarkerBeforePort(t *testing.T) {
 	sf := writeSoundfont(t)
 	env, call := testEnvironment(t, "no-marker")
@@ -279,7 +294,7 @@ func TestStartRequiresReadyMarkerBeforePort(t *testing.T) {
 	env.closeTimeout = 100 * time.Millisecond
 
 	started := time.Now()
-	session, err := startWith(context.Background(), sf, env)
+	session, err := startWith(context.Background(), Options{SoundFont: sf}, env)
 	if session != nil {
 		t.Fatal("startWith returned a session without the readiness marker")
 	}
@@ -311,7 +326,7 @@ func TestStartTimesOutWaitingForPortAfterReady(t *testing.T) {
 	env.pollInterval = 5 * time.Millisecond
 	env.closeTimeout = 100 * time.Millisecond
 
-	_, err := startWith(context.Background(), sf, env)
+	_, err := startWith(context.Background(), Options{SoundFont: sf}, env)
 	if err == nil {
 		t.Fatal("startWith succeeded without the private port")
 	}
@@ -338,7 +353,7 @@ func TestStartReportsUnexpectedZeroExit(t *testing.T) {
 		return []drivers.Out{&fakePort{name: "FLUID Synth (999):" + name + " 128:0"}}, nil
 	}
 
-	session, err := startWith(context.Background(), sf, env)
+	session, err := startWith(context.Background(), Options{SoundFont: sf}, env)
 	if err != nil {
 		t.Fatalf("startWith: %v", err)
 	}
@@ -369,7 +384,7 @@ func TestCloseFallsBackToKill(t *testing.T) {
 	}
 	env.closeTimeout = 100 * time.Millisecond
 
-	session, err := startWith(context.Background(), sf, env)
+	session, err := startWith(context.Background(), Options{SoundFont: sf}, env)
 	if err != nil {
 		t.Fatalf("startWith: %v", err)
 	}
@@ -411,7 +426,7 @@ func TestStartCancelReapsChild(t *testing.T) {
 		cancel()
 	}()
 
-	_, err := startWith(ctx, sf, env)
+	_, err := startWith(ctx, Options{SoundFont: sf}, env)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
@@ -428,7 +443,7 @@ func TestPrivateConfigRemovedWhenStartFails(t *testing.T) {
 		return exec.Command(filepath.Join(env.configDir, "does-not-exist"))
 	}
 
-	_, err := startWith(context.Background(), sf, env)
+	_, err := startWith(context.Background(), Options{SoundFont: sf}, env)
 	if err == nil {
 		t.Fatal("startWith succeeded with an unstartable command")
 	}
@@ -439,7 +454,7 @@ func TestStartMissingDependency(t *testing.T) {
 	env, call := testEnvironment(t, "ready-shell")
 	env.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 
-	_, err := startWith(context.Background(), "", env)
+	_, err := startWith(context.Background(), Options{}, env)
 	if err == nil {
 		t.Fatal("startWith succeeded without fluidsynth")
 	}
@@ -458,7 +473,7 @@ func TestSoundfontResolution(t *testing.T) {
 	t.Run("missing override", func(t *testing.T) {
 		env, call := testEnvironment(t, "ready-shell")
 		missing := filepath.Join(t.TempDir(), "absent.sf2")
-		_, err := startWith(context.Background(), missing, env)
+		_, err := startWith(context.Background(), Options{SoundFont: missing}, env)
 		if err == nil {
 			t.Fatal("startWith accepted a missing SoundFont")
 		}
@@ -474,7 +489,7 @@ func TestSoundfontResolution(t *testing.T) {
 	t.Run("directory override", func(t *testing.T) {
 		env, _ := testEnvironment(t, "ready-shell")
 		dir := t.TempDir()
-		_, err := startWith(context.Background(), dir, env)
+		_, err := startWith(context.Background(), Options{SoundFont: dir}, env)
 		if err == nil || !strings.Contains(err.Error(), "is a directory") {
 			t.Fatalf("error = %v, want directory rejection", err)
 		}
@@ -484,7 +499,7 @@ func TestSoundfontResolution(t *testing.T) {
 	t.Run("no defaults found", func(t *testing.T) {
 		env, _ := testEnvironment(t, "ready-shell")
 		env.defaults = []string{"/nonexistent/a.sf2", "/nonexistent/b.sf2"}
-		_, err := startWith(context.Background(), "", env)
+		_, err := startWith(context.Background(), Options{}, env)
 		if err == nil {
 			t.Fatal("startWith succeeded without any SoundFont")
 		}
@@ -507,7 +522,7 @@ func TestSoundfontResolution(t *testing.T) {
 			return []drivers.Out{&fakePort{name: "FLUID Synth:" + call.portName()}}, nil
 		}
 
-		session, err := startWith(context.Background(), "relative.sf2", env)
+		session, err := startWith(context.Background(), Options{SoundFont: "relative.sf2"}, env)
 		if err != nil {
 			t.Fatalf("startWith: %v", err)
 		}
