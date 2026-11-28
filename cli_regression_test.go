@@ -197,12 +197,21 @@ func TestCLIRootHelp(t *testing.T) {
 }
 
 func TestCLIVersion(t *testing.T) {
+	data, err := os.ReadFile("VERSION")
+	if err != nil {
+		t.Fatalf("reading VERSION: %v", err)
+	}
+	if !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(\r?\n)?$`).Match(data) {
+		t.Fatalf("VERSION = %q; want MAJOR.MINOR.PATCH on one line", data)
+	}
+	want := "midi-kit version " + strings.TrimSpace(string(data)) + "\n"
+
 	for _, arg := range []string{"version", "--version", "-v"} {
 		t.Run(arg, func(t *testing.T) {
 			result := runCLI(t, arg)
 			requireExit(t, result, 0)
 			requireStderrEmpty(t, result)
-			if want := "midi-kit version " + version + "\n"; result.stdout != want {
+			if result.stdout != want {
 				t.Fatalf("stdout = %q, want %q", result.stdout, want)
 			}
 		})

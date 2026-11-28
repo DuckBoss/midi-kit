@@ -4,10 +4,10 @@
 # Usage: packaging/fedora/build-rpm.sh [OUTPUT_DIR]
 #
 # The script reads the project tree, stages only the application source,
-# documentation, and Go manifests in a fresh scratch directory under
-# /tmp/opencode, runs rpmbuild there, and copies the resulting RPM to
-# OUTPUT_DIR (default: <project>/dist). It does not modify the project tree,
-# install packages, or install the RPM.
+# documentation, Go manifests, and the validated VERSION snapshot in a fresh
+# scratch directory under /tmp/opencode, runs rpmbuild there, and copies the
+# resulting RPM to OUTPUT_DIR (default: <project>/dist). It does not modify
+# the project tree, install packages, or install the RPM.
 set -euo pipefail
 
 usage() {
@@ -32,6 +32,27 @@ EOF
 die() {
     printf 'build-rpm.sh: %s\n' "$*" >&2
     exit 1
+}
+
+# Load the single MAJOR.MINOR.PATCH line from the repository VERSION file into
+# $version. The value reaches shell, filesystem, and RPM macro contexts, so it
+# is validated first. The file may end with LF or CRLF and contain no other
+# bytes; in particular, NUL bytes are rejected.
+read_version() {
+    local file=$1 contents
+    local version_re=$'^([0-9]+\\.[0-9]+\\.[0-9]+)(\r?\n)?$'
+    [ -f "$file" ] || die "missing version file: $file"
+    [ -r "$file" ] || die "cannot read version file: $file"
+    # read -d '' returns success only when it finds a NUL delimiter. At EOF it
+    # returns nonzero and still stores every byte, so the regex sees full text.
+    if IFS= read -r -d '' contents <"$file"; then
+        die "invalid version file: $file contains a NUL byte"
+    fi
+    if [[ $contents =~ $version_re ]]; then
+        version=${BASH_REMATCH[1]}
+    else
+        die "invalid version file: $file must contain one MAJOR.MINOR.PATCH line with optional LF or CRLF"
+    fi
 }
 
 version_at_least() {
@@ -76,8 +97,8 @@ go_version=${go_version%%[!0-9.]*}
 version_at_least "$go_version" 1.24.2 ||
     die "Go 1.24.2 or newer is required (found $go_version_raw)"
 
-version=$(sed -n 's/^Version:[[:space:]]*//p' "$spec" | head -n 1)
-[ -n "$version" ] || die "could not read Version from $spec"
+version_file=$repo_root/VERSION
+read_version "$version_file"
 
 if [ "$#" -eq 1 ]; then
     out_dir=$1
@@ -105,13 +126,15 @@ mkdir -p -- \
     "$topdir/SPECS" \
     "$topdir/SRPMS"
 
-# Stage explicitly: application Go sources, Go manifests, and README only.
+# Stage explicitly: application Go sources, Go manifests, README, and the
+# validated root VERSION snapshot used by //go:embed.
 # Excluded by construction: .git, testdata (including user MIDI files), any
 # pre-existing binary, and any existing vendor directory.
 stage_parent=$scratch/source
 stage=$stage_parent/midi-kit-$version
 mkdir -p -- "$stage/internal"
 cp -- "$repo_root/go.mod" "$repo_root/go.sum" "$repo_root/README.md" "$stage/"
+printf '%s\n' "$version" >"$stage/VERSION"
 
 shopt -s nullglob
 top_go=("$repo_root"/*.go)
@@ -131,7 +154,10 @@ tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
     gzip -n -9 >"$topdir/SOURCES/midi-kit-$version.tar.gz"
 
 printf 'Building midi-kit-%s RPM in scratch %s\n' "$version" "$scratch"
-if ! rpmbuild -bb --define "_topdir $topdir" "$spec"; then
+if ! rpmbuild -bb \
+    --define "_topdir $topdir" \
+    --define "midi_kit_version $version" \
+    "$spec"; then
     die "rpmbuild failed; the project tree was not modified"
 fi
 

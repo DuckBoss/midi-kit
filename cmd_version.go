@@ -1,14 +1,18 @@
 package main
 
 import (
+	_ "embed"
 	"errors"
 	"os"
+	"strings"
 
 	"github.com/urfave/cli/v2"
 )
 
-// Source builds use this default. The Fedora build sets it from the spec.
-var version = "0.1.0"
+//go:embed VERSION
+var embeddedVersion string
+
+var version = strings.TrimSpace(embeddedVersion)
 
 func versionCommand() *cli.Command {
 	return &cli.Command{

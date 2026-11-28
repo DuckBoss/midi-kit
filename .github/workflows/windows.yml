@@ -28,20 +28,29 @@ jobs:
           go-version: stable
 
       - name: Build midi-kit.exe
+        run: go build -trimpath -o dist/midi-kit.exe .
+
+      - name: Smoke-test version, info, and tracks
         shell: pwsh
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          $buildArgs = @('-trimpath', '-o', 'dist/midi-kit.exe')
-          if ($env:RELEASE_TAG -cmatch '^v?([0-9][0-9A-Za-z.+-]*)$') {
-            $buildArgs += "-ldflags=-X main.version=$($Matches[1])"
+          $versionText = Get-Content -Raw -LiteralPath VERSION
+          if ($versionText -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(\r?\n)?\z') {
+            throw 'VERSION must contain MAJOR.MINOR.PATCH on one line'
           }
-          go build @buildArgs .
+          $version = $versionText.Trim()
+          if ($env:RELEASE_TAG -and $env:RELEASE_TAG -cne "v$version" -and $env:RELEASE_TAG -cne $version) {
+            throw "Release tag '$env:RELEASE_TAG' does not match VERSION. Use 'v$version'."
+          }
 
-      - name: Smoke-test info and tracks
-        shell: pwsh
-        run: |
           $exe = '.\dist\midi-kit.exe'
+          $reportedVersion = & $exe --version
+          $reportedVersion
+          if ($LASTEXITCODE -ne 0 -or $reportedVersion -cne "midi-kit version $version") {
+            throw "midi-kit.exe did not report the version from VERSION ($version)"
+          }
+
           $info = & $exe info .\testdata\demo.mid
           $info
           if ($LASTEXITCODE -ne 0 -or ($info -join "`n") -notmatch '(?m)^Tracks[ \t]+4$') {

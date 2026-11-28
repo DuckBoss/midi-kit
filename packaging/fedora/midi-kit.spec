@@ -6,7 +6,7 @@
 %global debug_package %{nil}
 
 Name:           midi-kit
-Version:        0.1.0
+Version:        %{midi_kit_version}
 Release:        1%{?dist}
 Summary:        Inspect and play Standard MIDI Files
 
@@ -41,7 +41,7 @@ at runtime.
 export GOFLAGS=
 CGO_ENABLED=1 GOTOOLCHAIN=local \
     go build -buildvcs=false -mod=readonly -trimpath -tags midi \
-    -ldflags='-s -w -X main.version=%{version}' -o midi-kit .
+    -ldflags='-s -w' -o midi-kit .
 
 %install
 install -D -m 0755 midi-kit %{buildroot}%{_bindir}/midi-kit

@@ -34,6 +34,12 @@ playback flags before the filename.
 `<command> --help` prints that command's help to stderr.
 `midi-kit version` and `midi-kit --version` (or `-v`) print the same version.
 
+## Versioning
+
+To bump the version, edit [`VERSION`](VERSION) at the repository root. Keep it
+to one line in `MAJOR.MINOR.PATCH` format. Every build embeds that value in the
+executable, and the Fedora package uses it as the RPM version.
+
 ## Download for Windows
 
 Download `midi-kit.exe` from the **Assets** section of a
@@ -50,10 +56,12 @@ From the download folder in PowerShell:
 
 ### Publish a Windows build
 
-Publish a GitHub release for a tag (for example, `v0.1.0`) on a commit that
-contains the [Windows executable workflow](.github/workflows/windows.yml).
-GitHub Actions builds the executable, smoke-tests `info` and `tracks` on
-Windows, and attaches `midi-kit.exe` directly to the release.
+Publish a GitHub release with a tag of `v<version>` (or `<version>`) matching
+the `VERSION` file on the tagged commit. The
+[Windows executable workflow](.github/workflows/windows.yml) checks the tag
+and smoke-tests `--version`, `info`, and `tracks` on Windows before attaching
+`midi-kit.exe` to the release. If the tag does not match, no executable is
+attached.
 
 To build without publishing, choose **Actions → Windows executable → Run
 workflow**, then download the `midi-kit-windows-amd64` artifact from the run.

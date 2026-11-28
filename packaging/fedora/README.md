@@ -38,9 +38,13 @@ the parent with `MIDI_KIT_RPM_SCRATCH`) and copies only the resulting RPM to the
 output directory.
 
 The staged source archive contains the top-level Go sources, `internal/**/*.go`,
-`go.mod`, `go.sum`, and `README.md` only. It does not contain `.git`, `testdata`
-(including user-provided MIDI files), any pre-existing binary, or `vendor/`.
-The project tree is not modified, and `go.mod`/`go.sum` are not rewritten.
+`go.mod`, `go.sum`, `README.md`, and `VERSION` only. It does not contain `.git`,
+`testdata` (including user-provided MIDI files), any pre-existing binary, or
+`vendor/`. The project tree is not modified, and `go.mod`/`go.sum` are not
+rewritten.
+
+The build script reads the repository's [`VERSION`](../../VERSION) and uses it
+for both the RPM metadata and the version reported by `midi-kit --version`.
 
 The binary is built with `CGO_ENABLED=1` and `-tags midi`, so it uses the RtMidi
 backend and needs the C++ compiler and ALSA development files at build time.
