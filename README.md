@@ -5,93 +5,14 @@ selection of tracks. On Linux, `play` can start FluidSynth for you and play
 through your default audio output. Use `--port` to send MIDI to another synth
 or a hardware device instead.
 
-## Build and inspect a file
-
-From the repository root, run `make` (or `make build`). You need Make and
-Go 1.24.2 or later, but no RPM, C compiler, or synthesizer. The build writes
-`midi-kit` (`midi-kit.exe` for Windows) in the checkout without installing it.
-If you don't have Make, run `go build .` instead.
-
-```sh
-make
-./midi-kit --version
-./midi-kit info testdata/demo.mid
-./midi-kit tracks testdata/demo.mid
-./midi-kit play --dry-run --tracks 1,3 --limit 12 testdata/demo.mid
-```
-
-The default build can inspect files and simulate playback. To send MIDI to a
-synthesizer, [build with a MIDI backend](#build-from-source). The Make targets
-all write to the same path, so switching backends replaces the previous binary.
-
-The demo contains a tempo track and parts for piano, bass, and strings. Track
-IDs start at 0, as shown by `tracks`; MIDI channels are displayed as 1–16.
-Use `--tracks 1,3` or `--tracks 1-3` to limit playback, or omit the flag to play
-all tracks. Tempo changes still apply when their track isn't selected. Put
-playback flags before the filename.
-
-`midi-kit help` and `midi-kit help <command>` print help to stdout;
-`<command> --help` prints that command's help to stderr.
-`midi-kit version` and `midi-kit --version` (or `-v`) print the same version.
-
-## Versioning
-
-To bump the version, edit [`VERSION`](VERSION) at the repository root. Keep it
-to one line in `MAJOR.MINOR.PATCH` format. Every build embeds that value in the
-executable, and the Fedora package uses it as the RPM version.
-
-## Download for Windows
-
-Download `midi-kit.exe` from the **Assets** section of a
-[GitHub release](https://github.com/DuckBoss/midi-kit/releases). The Windows x64
-build needs no installer, Go, or MIDI setup. It supports `info`, `tracks`, and
-`play --dry-run`, but not live MIDI playback.
-
-From the download folder in PowerShell:
-
-```powershell
-.\midi-kit.exe info "C:\path\to\song.mid"
-.\midi-kit.exe tracks "C:\path\to\song.mid"
-```
-
-### Publish a Windows build
-
-Publish a GitHub release with a tag of `v<version>` (or `<version>`) matching
-the `VERSION` file on the tagged commit. The
-[Windows executable workflow](.github/workflows/windows.yml) checks the tag
-and smoke-tests `--version`, `info`, and `tracks` on Windows before attaching
-`midi-kit.exe` to the release. If the tag does not match, no executable is
-attached.
-
-To build without publishing, choose **Actions → Windows executable → Run
-workflow**, then download the `midi-kit-windows-amd64` artifact from the run.
+Jump to [Linux playback](#play-on-linux),
+[Windows download](#download-for-windows), or
+[build for inspection](#build-and-inspect-a-file).
 
 ## Play on Linux
 
-With a playback-enabled build, run the commands below. If you built from
-source, use `./midi-kit` instead of `midi-kit`.
-
-```sh
-midi-kit play testdata/demo.mid
-midi-kit play --tracks 1,3 --soundfont "$HOME/Downloads/My SoundFont.sf2" testdata/demo.mid
-```
-
-Without `--port`, `play` starts its own FluidSynth process, connects to it over
-ALSA MIDI, and stops it when playback ends or you press Ctrl-C. Audio goes to
-your default PulseAudio or PipeWire-Pulse output. It uses the system General
-MIDI SoundFont unless you pass `--soundfont PATH`. Listing ports and dry runs
-do not start FluidSynth.
-
-For MIDI files that address SoundFont banks with both bank-select controllers
-(such as Old School RuneScape exports), pass `--bank-select mma` with their
-SoundFont:
-
-```sh
-midi-kit play --bank-select mma --soundfont "OSRS.sf2" "Track.mid"
-```
-
-Omitting `--bank-select` keeps FluidSynth's configured mode. The flag only
-applies to the managed FluidSynth process, not an explicit `--port`.
+Install the Fedora RPM or build from source, then run the playback examples.
+Use `./midi-kit` instead of `midi-kit` for a source build.
 
 ### Install the Fedora RPM
 
@@ -114,19 +35,67 @@ RPM; neither is bundled. Nothing needs to run in a separate terminal. See the
 
 ### Build from source
 
-`make build-midi` builds with the RtMidi backend. You need CGO and a C++
-compiler, plus the ALSA development package on Linux (`libasound2-dev` on
-Debian/Ubuntu or `alsa-lib-devel` on Fedora). On Linux, playback needs a working
-ALSA sequencer. For automatic playback, also install FluidSynth and a General
-MIDI SoundFont. On Fedora:
+`make build-midi` builds with the RtMidi backend. You need Go 1.24.2 or later
+on `PATH` ([official install instructions](https://go.dev/doc/install)), CGO,
+a C++ compiler, `make`, and the ALSA development package. Run the commands for
+your distribution from the checkout root. They also install FluidSynth and the
+General MIDI SoundFont used for automatic playback.
+
+Run `play` as your logged-in desktop user, without `sudo` or `--port`.
+
+#### Ubuntu and Debian
 
 ```sh
-sudo dnf install gcc-c++ alsa-lib-devel fluidsynth fluid-soundfont-gm
+sudo apt update
+sudo apt install build-essential libasound2-dev fluidsynth fluid-soundfont-gm
 make build-midi
 ./midi-kit play testdata/demo.mid
 ```
 
-Without Make, run `CGO_ENABLED=1 go build -tags midi .` instead.
+`build-essential` includes `make` and the C/C++ compiler; `libasound2-dev` is
+for the RtMidi backend. FluidSynth is installed as a program; no FluidSynth
+development headers are needed.
+
+> **Troubleshooting:** On Ubuntu, if `apt` cannot find `fluidsynth`, enable the
+> Universe repository with `sudo add-apt-repository universe`, rerun
+> `sudo apt update`, and retry the install. If `/dev/snd/seq` is missing on
+> native Ubuntu, try `sudo modprobe snd_seq`.
+
+#### Fedora
+
+```sh
+sudo dnf install make gcc-c++ alsa-lib-devel fluidsynth fluid-soundfont-gm
+make build-midi
+./midi-kit play testdata/demo.mid
+```
+
+On either distribution, without Make, run `CGO_ENABLED=1 go build -tags midi .`
+instead.
+
+### Play a file
+
+```sh
+midi-kit play testdata/demo.mid
+midi-kit play --tracks 1,3 --soundfont "$HOME/Downloads/My SoundFont.sf2" testdata/demo.mid
+```
+
+Without `--port`, `play` starts its own FluidSynth process, connects to it over
+ALSA MIDI, and stops it when playback ends or you press Ctrl-C. Audio goes to
+your default PulseAudio or PipeWire-Pulse output. It uses the system General
+MIDI SoundFont unless you pass `--soundfont PATH`. A working ALSA sequencer is
+required for MIDI, and no other synthesizer needs to be started. Listing ports
+and dry runs do not start FluidSynth.
+
+For MIDI files that address SoundFont banks with both bank-select controllers
+(such as Old School RuneScape exports), pass `--bank-select mma` with their
+SoundFont:
+
+```sh
+midi-kit play --bank-select mma --soundfont "OSRS.sf2" "Track.mid"
+```
+
+Omitting `--bank-select` keeps FluidSynth's configured mode. The flag only
+applies to the managed FluidSynth process, not an explicit `--port`.
 
 ### Use an existing MIDI port
 
@@ -161,19 +130,61 @@ Without Make, run `CGO_ENABLED=0 go build -tags midicat .` instead.
 This build won't start without a compatible helper, even for `--help` or
 `--dry-run`. Use the default build for inspection without any MIDI setup.
 
-## Supported files and development
+## Download for Windows
+
+Download `midi-kit.exe` from the **Assets** section of a
+[GitHub release](https://github.com/DuckBoss/midi-kit/releases). The Windows x64
+build needs no installer, Go, or MIDI setup. It supports `info`, `tracks`, and
+`play --dry-run`, but not live MIDI playback.
+
+From the download folder in PowerShell:
+
+```powershell
+.\midi-kit.exe info "C:\path\to\song.mid"
+.\midi-kit.exe tracks "C:\path\to\song.mid"
+```
+
+Maintainers can publish a build with
+[Publish a Windows build](CONTRIBUTING.md#publish-a-windows-build).
+
+## Build and inspect a file
+
+If you only need inspection and dry runs, build the default binary. From the
+repository root, run `make` (or `make build`). You need Make and Go 1.24.2 or
+later, but no RPM, C compiler, synthesizer, or MIDI setup. The build writes
+`midi-kit` (`midi-kit.exe` for Windows) in the checkout without installing it.
+If you don't have Make, run `go build .` instead.
+
+```sh
+make
+./midi-kit --version
+./midi-kit info testdata/demo.mid
+./midi-kit tracks testdata/demo.mid
+./midi-kit play --dry-run --tracks 1,3 --limit 12 testdata/demo.mid
+```
+
+The default build can inspect files and simulate playback. To send MIDI to a
+synthesizer, [build with a MIDI backend](#build-from-source). The Make targets
+all write to the same path, so switching backends replaces the previous binary.
+
+The demo contains a tempo track and parts for piano, bass, and strings. Track
+IDs start at 0, as shown by `tracks`; MIDI channels are displayed as 1–16. Use
+`--tracks 1,3` or `--tracks 1-3` to limit playback, or omit the flag to play
+all tracks. Tempo changes still apply when their track isn't selected. Put
+playback flags before the filename.
+
+`midi-kit help` and `midi-kit help <command>` print help to stdout;
+`<command> --help` prints that command's help to stderr.
+`midi-kit version` and `midi-kit --version` (or `-v`) print the same version.
+
+## Supported files
 
 - Supports Standard MIDI File formats 0 and 1 with ticks-per-quarter-note
   timing. Format 0 keeps all channels in one track; `--tracks` can't separate
   instruments in that format.
 - Format 2 (independent sequences) and SMPTE timing are not currently supported.
 
-```sh
-go test ./...
-CGO_ENABLED=1 go test -tags midi ./...
-go run ./testdata/generate  # regenerate testdata/demo.mid
-```
+## Contributing
 
-The tagged run uses the RtMidi backend and needs the build prerequisites
-described above. The no-driver `ports` test is skipped when a MIDI driver is
-compiled in.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for versioning, tests, and Windows
+release instructions.
