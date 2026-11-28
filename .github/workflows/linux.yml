@@ -1,0 +1,135 @@
+name: Linux packages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test ${{ matrix.artifact }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - format: rpm
+            image: registry.fedoraproject.org/fedora:44
+            artifact: midi-kit-fedora-44-x86_64
+          - format: deb
+            image: ubuntu:24.04
+            artifact: midi-kit-ubuntu-24.04-amd64
+    env:
+      PACKAGE_FORMAT: ${{ matrix.format }}
+      DISTRO_IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check release tag
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(<VERSION)
+          version=${version%$'\r'}
+          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "v$version" && "$RELEASE_TAG" != "$version" ]]; then
+            printf "Release tag '%s' does not match VERSION. Use 'v%s'.\n" "$RELEASE_TAG" "$version" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.format == 'deb'
+        with:
+          go-version: stable
+          cache: false # The Go build runs in a separate container.
+
+      - name: Build package
+        run: |
+          mkdir -p dist
+          case "$PACKAGE_FORMAT" in
+            rpm)
+              docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" "$DISTRO_IMAGE" \
+                bash -ec '
+                  dnf -y install rpm-build golang gcc-c++ alsa-lib-devel tar gzip findutils
+                  /src/packaging/fedora/build-rpm.sh /out
+                '
+              ;;
+            deb)
+              docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" \
+                -v "$(go env GOROOT):/opt/go:ro" "$DISTRO_IMAGE" bash -ec '
+                  apt-get update
+                  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                    build-essential libasound2-dev dpkg-dev ca-certificates
+                  export PATH=/opt/go/bin:$PATH
+                  /src/packaging/debian/build-deb.sh /out
+                '
+              ;;
+          esac
+
+      - name: Install and smoke-test in a clean container
+        run: |
+          version=$(<VERSION)
+          docker run --rm -e PACKAGE_FORMAT -e "PACKAGE_VERSION=${version%$'\r'}" \
+            -v "$PWD/dist:/packages:ro" -v "$PWD/testdata/demo.mid:/demo.mid:ro" \
+            "$DISTRO_IMAGE" bash -euo pipefail -c '
+              shopt -s nullglob
+              packages=(/packages/*."$PACKAGE_FORMAT")
+              test "${#packages[@]}" -eq 1
+              case "$PACKAGE_FORMAT" in
+                rpm)
+                  dnf -y --setopt=install_weak_deps=False install "${packages[0]}"
+                  test "$(rpm -q --qf "%{VERSION}" midi-kit)" = "$PACKAGE_VERSION"
+                  rpm -q fluidsynth fluid-soundfont-gm
+                  test -s /usr/share/soundfonts/FluidR3_GM.sf2
+                  ;;
+                deb)
+                  apt-get update
+                  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[0]}"
+                  test "$(dpkg-query -W -f="\${Version}" midi-kit)" = "$PACKAGE_VERSION"
+                  dpkg-query -W fluidsynth fluid-soundfont-gm
+                  test -s /usr/share/sounds/sf2/FluidR3_GM.sf2
+                  ;;
+              esac
+              fluidsynth --version
+              test "$(midi-kit --version)" = "midi-kit version $PACKAGE_VERSION"
+              # The hosted runner cannot be assumed to have an ALSA sequencer or audio session.
+              midi-kit ports | grep -Fx "Driver: rtmidi"
+              midi-kit play --dry-run /demo.mid | grep "^Playable events: [1-9][0-9]* "
+            '
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/*.${{ matrix.format }}
+          if-no-files-found: error
+          overwrite: true
+
+  attach:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: midi-kit-fedora-44-x86_64
+          path: dist/rpm
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: midi-kit-ubuntu-24.04-amd64
+          path: dist/deb
+
+      - name: Upload packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" dist/rpm/*.rpm dist/deb/*.deb

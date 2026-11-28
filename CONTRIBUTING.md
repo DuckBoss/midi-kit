@@ -4,7 +4,7 @@
 
 To bump the version, edit [`VERSION`](VERSION) at the repository root. Keep it
 to one line in `MAJOR.MINOR.PATCH` format. Every build embeds that value in the
-executable, and the Fedora package uses it as the RPM version.
+executable, and both the RPM and DEB read `VERSION` for their package metadata.
 
 ## Tests
 
@@ -29,3 +29,32 @@ attached.
 
 To build without publishing, choose **Actions → Windows executable → Run
 workflow**, then download the `midi-kit-windows-amd64` artifact from the run.
+
+## Linux packaging and releases
+
+The [Linux packages workflow](.github/workflows/linux.yml) builds a Fedora 44
+x86-64 RPM and an Ubuntu 24.04 LTS amd64 DEB. These are standalone GitHub
+release packages, not official distribution packages.
+
+The workflow runs on pull requests, pushes to `main`, manual dispatches, and
+published releases. To attach the packages, publish a GitHub release with a
+tag of `v<version>` (or `<version>`) matching `VERSION` on the tagged commit.
+The workflow attaches both packages only after both builds pass verification.
+
+To build without publishing, choose **Actions → Linux packages → Run
+workflow**, then download the artifacts from the run:
+
+- `midi-kit-fedora-44-x86_64`
+- `midi-kit-ubuntu-24.04-amd64`
+
+### Build packages locally
+
+For the RPM, see the
+[Fedora prerequisites](packaging/fedora/README.md#prerequisites). To build the
+DEB on Ubuntu 24.04 LTS, put Go 1.24.2 or later on `PATH` and install
+`build-essential`, `libasound2-dev`, and `dpkg-dev`.
+
+From the checkout root, run `./packaging/fedora/build-rpm.sh` on Fedora or
+`./packaging/debian/build-deb.sh` on Ubuntu. Both scripts write to `dist/` in
+the checkout by default. To change the output directory, pass it as the
+script's only argument.

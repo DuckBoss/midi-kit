@@ -1,10 +1,13 @@
-# Local Fedora RPM for midi-kit
+# Fedora RPM for midi-kit
 
-This directory builds a **local** installable RPM from this checkout. It is
-not a Fedora package, has not been reviewed for distribution, and declares no
-upstream license. The spec uses `LicenseRef-Unspecified` only to record that
-the project has no declared license; it does not grant one.
+This recipe builds the standalone RPM locally and for GitHub releases, where
+the target is Fedora 44 x86-64. Fedora does not distribute this package. The
+project has no declared license; the spec uses `LicenseRef-Unspecified` to
+record that, not to grant a license. The third-party notices do not license
+midi-kit itself.
 
+For a prebuilt package, see
+[Install the Fedora RPM](../../README.md#install-the-fedora-rpm).
 To build the CLI without packaging or installing an RPM, see
 [the source build instructions](../../README.md#build-and-inspect-a-file).
 
@@ -14,7 +17,12 @@ To build the CLI without packaging or installing an RPM, see
 - Network access on the first build if the Go module dependencies are not
   already in the module cache
 
-The build script checks these tools but never installs system packages.
+The build script checks the prerequisites but never installs system packages.
+To install the build packages on Fedora:
+
+```sh
+sudo dnf install rpm-build golang gcc-c++ alsa-lib-devel
+```
 
 ## Build
 
@@ -38,10 +46,10 @@ the parent with `MIDI_KIT_RPM_SCRATCH`) and copies only the resulting RPM to the
 output directory.
 
 The staged source archive contains the top-level Go sources, `internal/**/*.go`,
-`go.mod`, `go.sum`, `README.md`, and `VERSION` only. It does not contain `.git`,
-`testdata` (including user-provided MIDI files), any pre-existing binary, or
-`vendor/`. The project tree is not modified, and `go.mod`/`go.sum` are not
-rewritten.
+`go.mod`, `go.sum`, `README.md`, `VERSION`, and the notices from
+`packaging/THIRD-PARTY-NOTICES`. It does not contain `.git`, `testdata` (including
+user-provided MIDI files), any pre-existing binary, or `vendor/`. The build
+does not modify the original sources or `go.mod`/`go.sum`.
 
 The build script reads the repository's [`VERSION`](../../VERSION) and uses it
 for both the RPM metadata and the version reported by `midi-kit --version`.
@@ -53,18 +61,14 @@ backend and needs the C++ compiler and ALSA development files at build time.
 
 - Installs `/usr/bin/midi-kit`.
 - Installs `README.md` under `/usr/share/doc/midi-kit/`.
+- Installs `THIRD-PARTY-NOTICES` under `/usr/share/licenses/midi-kit/`.
 - Declares hard runtime requirements on `fluidsynth` and
-  `fluid-soundfont-gm` (the General MIDI SoundFont). These are real package
-  `Requires:` entries, not bundled files; the build script does not install
-  them, and `dnf install ./midi-kit-*.rpm` resolves both from the configured
-  repositories.
+  `fluid-soundfont-gm` (the General MIDI SoundFont). DNF resolves these and
+  required shared libraries from the configured repositories.
 - Does not bundle FluidSynth, a SoundFont, `testdata/demo.mid`, Go module
   sources, or any other upstream binary/sample. It is not a self-contained or
   offline package.
 - Does not install a service or start anything at package-install time.
-
-To smoke-test the installed CLI, use your own MIDI file or run it from a
-checkout where `testdata/demo.mid` exists.
 
 ## Verify the result
 
@@ -74,4 +78,10 @@ rpm -qpl /path/to/midi-kit-*.rpm
 ```
 
 `rpm -qpR` should show `fluidsynth` and `fluid-soundfont-gm` (plus generated
-shared-library requirements), and `rpm -qpl` should show `/usr/bin/midi-kit`.
+shared-library requirements), and `rpm -qpl` should show `/usr/bin/midi-kit`
+and the notices file.
+
+To install a local build, run `sudo dnf install ./dist/midi-kit-*.rpm` from the
+checkout root (adjust the path if you chose another output directory). Check
+the version with `midi-kit --version`, then
+[play a file](../../README.md#play-a-file).

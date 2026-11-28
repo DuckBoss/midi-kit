@@ -11,27 +11,42 @@ Jump to [Linux playback](#play-on-linux),
 
 ## Play on Linux
 
-Install the Fedora RPM or build from source, then run the playback examples.
-Use `./midi-kit` instead of `midi-kit` for a source build.
+Install a release package or [build from source](#build-from-source), then
+[play a file](#play-a-file).
 
-### Install the Fedora RPM
+### Install a release package
 
-From the project directory, install the build prerequisites and build the
-local package:
+Download the x86-64 package for your distribution from the **Assets** section
+of a [GitHub release](https://github.com/DuckBoss/midi-kit/releases). Run the
+commands below from the download directory.
+
+DNF and APT resolve `fluidsynth`, `fluid-soundfont-gm` (the General MIDI
+SoundFont), and required shared libraries from your distribution's
+repositories. None of these dependencies are bundled.
+
+#### Install the Fedora RPM
+
+On Fedora 44 (`x86_64`):
 
 ```sh
-sudo dnf install rpm-build golang gcc-c++ alsa-lib-devel
-./packaging/fedora/build-rpm.sh
-sudo dnf install ./dist/midi-kit-*.rpm
-midi-kit --version
-midi-kit play /path/to/your.mid
+sudo dnf install ./midi-kit-*.rpm
 ```
 
-To try the demo, run `midi-kit play testdata/demo.mid` from the checkout; the
-demo file is not installed by the RPM. The package declares dependencies on the
-`fluidsynth` and `fluid-soundfont-gm` packages, so DNF installs both with the
-RPM; neither is bundled. Nothing needs to run in a separate terminal. See the
-[packaging notes](packaging/fedora/README.md) for build requirements and details.
+See the [Fedora packaging notes](packaging/fedora/README.md) to build an RPM
+locally.
+
+#### Install the Ubuntu DEB
+
+On Ubuntu 24.04 LTS (`amd64`):
+
+```sh
+sudo apt update
+sudo apt install ./midi-kit_*.deb
+```
+
+If APT can't find a dependency such as `fluidsynth`, enable Ubuntu's Universe
+repository with `sudo add-apt-repository universe`, run `sudo apt update`
+again, and retry the install.
 
 ### Build from source
 
@@ -40,8 +55,6 @@ on `PATH` ([official install instructions](https://go.dev/doc/install)), CGO,
 a C++ compiler, `make`, and the ALSA development package. Run the commands for
 your distribution from the checkout root. They also install FluidSynth and the
 General MIDI SoundFont used for automatic playback.
-
-Run `play` as your logged-in desktop user, without `sudo` or `--port`.
 
 #### Ubuntu and Debian
 
@@ -56,10 +69,8 @@ make build-midi
 for the RtMidi backend. FluidSynth is installed as a program; no FluidSynth
 development headers are needed.
 
-> **Troubleshooting:** On Ubuntu, if `apt` cannot find `fluidsynth`, enable the
-> Universe repository with `sudo add-apt-repository universe`, rerun
-> `sudo apt update`, and retry the install. If `/dev/snd/seq` is missing on
-> native Ubuntu, try `sudo modprobe snd_seq`.
+> **Troubleshooting:** On Ubuntu, if APT can't find `fluidsynth`, see the
+> Universe instructions under [Install the Ubuntu DEB](#install-the-ubuntu-deb).
 
 #### Fedora
 
@@ -74,6 +85,18 @@ instead.
 
 ### Play a file
 
+Automatic playback needs a working ALSA sequencer and a desktop session with
+PulseAudio or PipeWire-Pulse. Run `play` as your logged-in desktop user,
+without `sudo` or `--port`. Use `./midi-kit` instead of `midi-kit` for a source
+build.
+
+```sh
+midi-kit play /path/to/song.mid
+```
+
+The packages do not install the demo file. To try it, run these examples from
+the checkout:
+
 ```sh
 midi-kit play testdata/demo.mid
 midi-kit play --tracks 1,3 --soundfont "$HOME/Downloads/My SoundFont.sf2" testdata/demo.mid
@@ -81,17 +104,16 @@ midi-kit play --tracks 1,3 --soundfont "$HOME/Downloads/My SoundFont.sf2" testda
 
 Without `--port`, `play` starts its own FluidSynth process, connects to it over
 ALSA MIDI, and stops it when playback ends or you press Ctrl-C. Audio goes to
-your default PulseAudio or PipeWire-Pulse output. It uses the system General
-MIDI SoundFont unless you pass `--soundfont PATH`. A working ALSA sequencer is
-required for MIDI, and no other synthesizer needs to be started. Listing ports
-and dry runs do not start FluidSynth.
+your default output. It uses the system General MIDI SoundFont unless you pass
+`--soundfont PATH`. Listing ports and dry runs do not start FluidSynth.
 
-For MIDI files that address SoundFont banks with both bank-select controllers
-(such as Old School RuneScape exports), pass `--bank-select mma` with their
-SoundFont:
+If `/dev/snd/seq` is missing on native Ubuntu, try `sudo modprobe snd_seq`.
+
+For MIDI files that address SoundFont banks with both bank-select controllers, 
+pass `--bank-select mma` with their SoundFont:
 
 ```sh
-midi-kit play --bank-select mma --soundfont "OSRS.sf2" "Track.mid"
+midi-kit play --bank-select mma --soundfont "soundfont.sf2" "track.mid"
 ```
 
 Omitting `--bank-select` keeps FluidSynth's configured mode. The flag only
@@ -164,8 +186,9 @@ make
 ```
 
 The default build can inspect files and simulate playback. To send MIDI to a
-synthesizer, [build with a MIDI backend](#build-from-source). The Make targets
-all write to the same path, so switching backends replaces the previous binary.
+synthesizer, [install a Linux release package](#install-a-release-package) or
+[build with a MIDI backend](#build-from-source). The Make targets all write to
+the same path, so switching backends replaces the previous binary.
 
 The demo contains a tempo track and parts for piano, bass, and strings. Track
 IDs start at 0, as shown by `tracks`; MIDI channels are displayed as 1–16. Use
@@ -186,5 +209,5 @@ playback flags before the filename.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for versioning, tests, and Windows
-release instructions.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for versioning, tests, and instructions
+for publishing Linux packages and Windows builds.

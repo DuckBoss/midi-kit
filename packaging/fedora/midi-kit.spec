@@ -1,8 +1,8 @@
-# Local package recipe for midi-kit, built from this checkout.
+# Standalone package recipe for midi-kit, built from this checkout.
 #
-# This is not a Fedora package and is not intended for distribution. The
-# project does not declare a license, so LicenseRef-Unspecified records that
-# fact for this local build. It does not grant or imply a license.
+# This is not an official Fedora package. LicenseRef-Unspecified records that
+# midi-kit does not declare a project license; see the separate notices for
+# the licenses of bundled third-party code.
 %global debug_package %{nil}
 
 Name:           midi-kit
@@ -29,9 +29,8 @@ Requires:       fluid-soundfont-gm
 midi-kit inspects Standard MIDI Files and plays them through an ALSA
 sequencer MIDI output port. This build includes the RtMidi backend.
 
-This is a local package. It does not bundle FluidSynth, a SoundFont, or Go
-module sources; the fluidsynth and fluid-soundfont-gm packages are required
-at runtime.
+This package does not bundle FluidSynth, a SoundFont, or Go module sources;
+the fluidsynth and fluid-soundfont-gm packages are required at runtime.
 
 %prep
 %setup -q
@@ -48,4 +47,5 @@ install -D -m 0755 midi-kit %{buildroot}%{_bindir}/midi-kit
 
 %files
 %{_bindir}/midi-kit
+%license THIRD-PARTY-NOTICES
 %doc README.md

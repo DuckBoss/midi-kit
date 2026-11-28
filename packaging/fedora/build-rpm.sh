@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a local (not Fedora-distributed) RPM for midi-kit.
+# Build a standalone (not Fedora-distributed) RPM for midi-kit.
 #
 # Usage: packaging/fedora/build-rpm.sh [OUTPUT_DIR]
 #
@@ -14,7 +14,7 @@ usage() {
     cat <<'EOF'
 usage: packaging/fedora/build-rpm.sh [OUTPUT_DIR]
 
-Build a local midi-kit RPM from this checkout.
+Build a standalone midi-kit RPM from this checkout.
 
 Arguments:
   OUTPUT_DIR   Directory for the resulting .rpm (default: <project>/dist)
@@ -24,8 +24,8 @@ Prerequisites (not installed by this script):
   Network access if the Go module dependencies are not already cached.
 
 The build uses CGO_ENABLED=1 and -tags midi. The RPM requires fluidsynth and
-fluid-soundfont-gm at runtime; neither is bundled. This is a local package,
-not a Fedora package, and the project declares no license.
+fluid-soundfont-gm at runtime; neither is bundled. This is not an official
+Fedora package.
 EOF
 }
 
@@ -126,14 +126,15 @@ mkdir -p -- \
     "$topdir/SPECS" \
     "$topdir/SRPMS"
 
-# Stage explicitly: application Go sources, Go manifests, README, and the
-# validated root VERSION snapshot used by //go:embed.
+# Stage explicitly: application Go sources, Go manifests, docs, notices, and
+# the validated root VERSION snapshot used by //go:embed.
 # Excluded by construction: .git, testdata (including user MIDI files), any
 # pre-existing binary, and any existing vendor directory.
 stage_parent=$scratch/source
 stage=$stage_parent/midi-kit-$version
 mkdir -p -- "$stage/internal"
 cp -- "$repo_root/go.mod" "$repo_root/go.sum" "$repo_root/README.md" "$stage/"
+cp -- "$repo_root/packaging/THIRD-PARTY-NOTICES" "$stage/"
 printf '%s\n' "$version" >"$stage/VERSION"
 
 shopt -s nullglob
