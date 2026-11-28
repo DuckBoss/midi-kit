@@ -34,6 +34,30 @@ playback flags before the filename.
 `<command> --help` prints that command's help to stderr.
 `midi-kit version` and `midi-kit --version` (or `-v`) print the same version.
 
+## Download for Windows
+
+Download `midi-kit.exe` from the **Assets** section of a
+[GitHub release](https://github.com/DuckBoss/midi-kit/releases). The Windows x64
+build needs no installer, Go, or MIDI setup. It supports `info`, `tracks`, and
+`play --dry-run`, but not live MIDI playback.
+
+From the download folder in PowerShell:
+
+```powershell
+.\midi-kit.exe info "C:\path\to\song.mid"
+.\midi-kit.exe tracks "C:\path\to\song.mid"
+```
+
+### Publish a Windows build
+
+Publish a GitHub release for a tag (for example, `v0.1.0`) on a commit that
+contains the [Windows executable workflow](.github/workflows/windows.yml).
+GitHub Actions builds the executable, smoke-tests `info` and `tracks` on
+Windows, and attaches `midi-kit.exe` directly to the release.
+
+To build without publishing, choose **Actions → Windows executable → Run
+workflow**, then download the `midi-kit-windows-amd64` artifact from the run.
+
 ## Play on Linux
 
 With a playback-enabled build, run the commands below. If you built from
