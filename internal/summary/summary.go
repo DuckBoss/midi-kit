@@ -9,8 +9,8 @@ import (
 	"gitlab.com/gomidi/midi/v2/gm"
 	"gitlab.com/gomidi/midi/v2/smf"
 
-	"github.com/jason/midi-cli/internal/midifile"
-	"github.com/jason/midi-cli/internal/miditime"
+	"github.com/jason/midi-kit/internal/midifile"
+	"github.com/jason/midi-kit/internal/miditime"
 )
 
 // Track is a digest of one SMF track.

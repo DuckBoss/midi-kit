@@ -18,10 +18,10 @@ import (
 	"gitlab.com/gomidi/midi/v2"
 	"gitlab.com/gomidi/midi/v2/drivers"
 
-	"github.com/jason/midi-cli/internal/driver"
-	"github.com/jason/midi-cli/internal/midifile"
-	"github.com/jason/midi-cli/internal/synth"
-	"github.com/jason/midi-cli/internal/timeline"
+	"github.com/jason/midi-kit/internal/driver"
+	"github.com/jason/midi-kit/internal/midifile"
+	"github.com/jason/midi-kit/internal/synth"
+	"github.com/jason/midi-kit/internal/timeline"
 )
 
 // playOptions holds the validated command-line options for play.
@@ -40,7 +40,7 @@ func playCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "play",
 		Usage:     "play a MIDI file via FluidSynth (Linux) or a MIDI port",
-		UsageText: "midi-cli play [flags] <file.mid>",
+		UsageText: "midi-kit play [flags] <file.mid>",
 		ArgsUsage: "<file.mid>",
 		Description: `With a MIDI-enabled build on Linux, omitting --port starts FluidSynth and uses
 your default audio output.`,

@@ -1,9 +1,12 @@
-# Local Fedora RPM for midi-cli
+# Local Fedora RPM for midi-kit
 
 This directory builds a **local** installable RPM from this checkout. It is
 not a Fedora package, has not been reviewed for distribution, and declares no
 upstream license. The spec uses `LicenseRef-Unspecified` only to record that
 the project has no declared license; it does not grant one.
+
+To build the CLI without packaging or installing an RPM, see
+[the source build instructions](../../README.md#build-and-inspect-a-file).
 
 ## Prerequisites
 
@@ -31,7 +34,7 @@ The script writes the RPM to `<project>/dist` by default. To choose another
 output directory, pass it as the only argument; from this directory, for
 example, `./build-rpm.sh /tmp/midi-rpms`. The script reports the RPM path on
 success. It builds in a fresh scratch directory under `/tmp/opencode` (override
-the parent with `MIDI_CLI_RPM_SCRATCH`) and copies only the resulting RPM to the
+the parent with `MIDI_KIT_RPM_SCRATCH`) and copies only the resulting RPM to the
 output directory.
 
 The staged source archive contains the top-level Go sources, `internal/**/*.go`,
@@ -44,12 +47,12 @@ backend and needs the C++ compiler and ALSA development files at build time.
 
 ## What the package contains and requires
 
-- Installs `/usr/bin/midi-cli`.
-- Installs `README.md` under `/usr/share/doc/midi-cli/`.
+- Installs `/usr/bin/midi-kit`.
+- Installs `README.md` under `/usr/share/doc/midi-kit/`.
 - Declares hard runtime requirements on `fluidsynth` and
   `fluid-soundfont-gm` (the General MIDI SoundFont). These are real package
   `Requires:` entries, not bundled files; the build script does not install
-  them, and `dnf install ./midi-cli-*.rpm` resolves both from the configured
+  them, and `dnf install ./midi-kit-*.rpm` resolves both from the configured
   repositories.
 - Does not bundle FluidSynth, a SoundFont, `testdata/demo.mid`, Go module
   sources, or any other upstream binary/sample. It is not a self-contained or
@@ -62,9 +65,9 @@ checkout where `testdata/demo.mid` exists.
 ## Verify the result
 
 ```sh
-rpm -qpR /path/to/midi-cli-*.rpm
-rpm -qpl /path/to/midi-cli-*.rpm
+rpm -qpR /path/to/midi-kit-*.rpm
+rpm -qpl /path/to/midi-kit-*.rpm
 ```
 
 `rpm -qpR` should show `fluidsynth` and `fluid-soundfont-gm` (plus generated
-shared-library requirements), and `rpm -qpl` should show `/usr/bin/midi-cli`.
+shared-library requirements), and `rpm -qpl` should show `/usr/bin/midi-kit`.

@@ -7,14 +7,14 @@ import (
 
 	"github.com/urfave/cli/v2"
 
-	"github.com/jason/midi-cli/internal/summary"
+	"github.com/jason/midi-kit/internal/summary"
 )
 
 func tracksCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "tracks",
 		Usage:     "show a per-track table",
-		UsageText: "midi-cli tracks <file.mid>",
+		UsageText: "midi-kit tracks <file.mid>",
 		ArgsUsage: "<file.mid>",
 		Action: func(c *cli.Context) error {
 			if c.NArg() != 1 {

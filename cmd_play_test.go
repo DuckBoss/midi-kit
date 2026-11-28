@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jason/midi-cli/internal/synth"
+	"github.com/jason/midi-kit/internal/synth"
 )
 
 func TestPlayDryRunDoesNotRequireSynth(t *testing.T) {

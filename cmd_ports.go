@@ -6,14 +6,14 @@ import (
 	"github.com/urfave/cli/v2"
 	"gitlab.com/gomidi/midi/v2"
 
-	"github.com/jason/midi-cli/internal/driver"
+	"github.com/jason/midi-kit/internal/driver"
 )
 
 func portsCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "ports",
 		Usage:     "list MIDI output ports",
-		UsageText: "midi-cli ports",
+		UsageText: "midi-kit ports",
 		Action: func(c *cli.Context) error {
 			if c.NArg() != 0 {
 				_ = cli.ShowSubcommandHelp(c)

@@ -14,7 +14,7 @@ func versionCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "version",
 		Usage:     "print the version",
-		UsageText: "midi-cli version",
+		UsageText: "midi-kit version",
 		Action: func(c *cli.Context) error {
 			if c.NArg() != 0 {
 				_ = cli.ShowSubcommandHelp(c)

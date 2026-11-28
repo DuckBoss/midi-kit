@@ -1,4 +1,4 @@
-// Command midi-cli inspects and plays Standard MIDI Files.
+// Command midi-kit inspects and plays Standard MIDI Files.
 package main
 
 import (
@@ -9,7 +9,7 @@ import (
 	"github.com/urfave/cli/v2"
 	"gitlab.com/gomidi/midi/v2"
 
-	"github.com/jason/midi-cli/internal/driver"
+	"github.com/jason/midi-kit/internal/driver"
 )
 
 func main() {
@@ -21,7 +21,7 @@ func run(args []string) int {
 		defer midi.CloseDriver()
 	}
 	app := newApp()
-	err := app.Run(append([]string{"midi-cli"}, args...))
+	err := app.Run(append([]string{"midi-kit"}, args...))
 	if code, ok := app.Metadata[exitCodeMetadataKey].(int); ok {
 		return code
 	}
@@ -35,6 +35,6 @@ func run(args []string) int {
 		}
 		return exitErr.ExitCode()
 	}
-	fmt.Fprintf(os.Stderr, "midi-cli: %v\n", err)
+	fmt.Fprintf(os.Stderr, "midi-kit: %v\n", err)
 	return 1
 }

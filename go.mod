@@ -1,4 +1,4 @@
-module github.com/jason/midi-cli
+module github.com/jason/midi-kit
 
 go 1.24.2
 

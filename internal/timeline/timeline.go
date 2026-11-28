@@ -15,7 +15,7 @@ import (
 	"gitlab.com/gomidi/midi/v2"
 	"gitlab.com/gomidi/midi/v2/smf"
 
-	"github.com/jason/midi-cli/internal/miditime"
+	"github.com/jason/midi-kit/internal/miditime"
 )
 
 // Event is one playable message at an absolute time.

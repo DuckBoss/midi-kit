@@ -1,22 +1,28 @@
-# midi-cli
+# midi-kit
 
 Inspect a Standard MIDI File, list its tracks, and play the whole file or a
 selection of tracks. On Linux, `play` can start FluidSynth for you and play
 through your default audio output. Use `--port` to send MIDI to another synth
 or a hardware device instead.
 
-## Inspect a file without MIDI hardware
+## Build and inspect a file
 
-Requires Go 1.24.2 or later. The default build doesn't need CGO or a synthesizer.
-From the project directory:
+From the repository root, run `make` (or `make build`). You need Make and
+Go 1.24.2 or later, but no RPM, C compiler, or synthesizer. The build writes
+`midi-kit` (`midi-kit.exe` for Windows) in the checkout without installing it.
+If you don't have Make, run `go build .` instead.
 
 ```sh
-go build -o midi-cli .
-./midi-cli --version
-./midi-cli info testdata/demo.mid
-./midi-cli tracks testdata/demo.mid
-./midi-cli play --dry-run --tracks 1,3 --limit 12 testdata/demo.mid
+make
+./midi-kit --version
+./midi-kit info testdata/demo.mid
+./midi-kit tracks testdata/demo.mid
+./midi-kit play --dry-run --tracks 1,3 --limit 12 testdata/demo.mid
 ```
+
+The default build can inspect files and simulate playback. To send MIDI to a
+synthesizer, [build with a MIDI backend](#build-from-source). The Make targets
+all write to the same path, so switching backends replaces the previous binary.
 
 The demo contains a tempo track and parts for piano, bass, and strings. Track
 IDs start at 0, as shown by `tracks`; MIDI channels are displayed as 1–16.
@@ -24,17 +30,18 @@ Use `--tracks 1,3` or `--tracks 1-3` to limit playback, or omit the flag to play
 all tracks. Tempo changes still apply when their track isn't selected. Put
 playback flags before the filename.
 
-`midi-cli help` and `midi-cli help <command>` print help to stdout;
+`midi-kit help` and `midi-kit help <command>` print help to stdout;
 `<command> --help` prints that command's help to stderr.
-`midi-cli version` and `midi-cli --version` (or `-v`) print the same version.
+`midi-kit version` and `midi-kit --version` (or `-v`) print the same version.
 
 ## Play on Linux
 
-With a playback-enabled build, run:
+With a playback-enabled build, run the commands below. If you built from
+source, use `./midi-kit` instead of `midi-kit`.
 
 ```sh
-midi-cli play testdata/demo.mid
-midi-cli play --tracks 1,3 --soundfont "$HOME/Downloads/My SoundFont.sf2" testdata/demo.mid
+midi-kit play testdata/demo.mid
+midi-kit play --tracks 1,3 --soundfont "$HOME/Downloads/My SoundFont.sf2" testdata/demo.mid
 ```
 
 Without `--port`, `play` starts its own FluidSynth process, connects to it over
@@ -48,7 +55,7 @@ For MIDI files that address SoundFont banks with both bank-select controllers
 SoundFont:
 
 ```sh
-midi-cli play --bank-select mma --soundfont "OSRS.sf2" "Track.mid"
+midi-kit play --bank-select mma --soundfont "OSRS.sf2" "Track.mid"
 ```
 
 Omitting `--bank-select` keeps FluidSynth's configured mode. The flag only
@@ -62,12 +69,12 @@ local package:
 ```sh
 sudo dnf install rpm-build golang gcc-c++ alsa-lib-devel
 ./packaging/fedora/build-rpm.sh
-sudo dnf install ./dist/midi-cli-*.rpm
-midi-cli --version
-midi-cli play /path/to/your.mid
+sudo dnf install ./dist/midi-kit-*.rpm
+midi-kit --version
+midi-kit play /path/to/your.mid
 ```
 
-To try the demo, run `midi-cli play testdata/demo.mid` from the checkout; the
+To try the demo, run `midi-kit play testdata/demo.mid` from the checkout; the
 demo file is not installed by the RPM. The package declares dependencies on the
 `fluidsynth` and `fluid-soundfont-gm` packages, so DNF installs both with the
 RPM; neither is bundled. Nothing needs to run in a separate terminal. See the
@@ -75,16 +82,19 @@ RPM; neither is bundled. Nothing needs to run in a separate terminal. See the
 
 ### Build from source
 
-Build with the RtMidi backend. You need CGO and a C++ compiler, and on Linux the
-ALSA development package (`libasound2-dev` on Debian/Ubuntu or `alsa-lib-devel`
-on Fedora) plus a working ALSA sequencer. For automatic playback, also install
-FluidSynth and a General MIDI SoundFont. On Fedora:
+`make build-midi` builds with the RtMidi backend. You need CGO and a C++
+compiler, plus the ALSA development package on Linux (`libasound2-dev` on
+Debian/Ubuntu or `alsa-lib-devel` on Fedora). On Linux, playback needs a working
+ALSA sequencer. For automatic playback, also install FluidSynth and a General
+MIDI SoundFont. On Fedora:
 
 ```sh
 sudo dnf install gcc-c++ alsa-lib-devel fluidsynth fluid-soundfont-gm
-CGO_ENABLED=1 go build -tags midi -o midi-cli .
-./midi-cli play testdata/demo.mid
+make build-midi
+./midi-kit play testdata/demo.mid
 ```
+
+Without Make, run `CGO_ENABLED=1 go build -tags midi .` instead.
 
 ### Use an existing MIDI port
 
@@ -92,8 +102,8 @@ CGO_ENABLED=1 go build -tags midi -o midi-cli .
 synthesizer, then use its name or the ID printed by `ports`:
 
 ```sh
-./midi-cli ports
-./midi-cli play --port 'My MIDI Synth' testdata/demo.mid
+./midi-kit ports
+./midi-kit play --port 'My MIDI Synth' testdata/demo.mid
 ```
 
 The ALSA `Midi Through` port does not make sound on its own. Outside Linux,
@@ -110,9 +120,11 @@ on macOS, build the helper from source. Check the version first:
 
 ```sh
 midicat version -s
-CGO_ENABLED=0 go build -tags midicat -o midi-cli .
-./midi-cli ports
+make build-midicat
+./midi-kit ports
 ```
+
+Without Make, run `CGO_ENABLED=0 go build -tags midicat .` instead.
 
 This build won't start without a compatible helper, even for `--help` or
 `--dry-run`. Use the default build for inspection without any MIDI setup.

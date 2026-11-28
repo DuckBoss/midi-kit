@@ -218,7 +218,7 @@ func checkSoundfont(path string) error {
 // implicit ~/.fluidsynth or /etc/fluidsynth.conf could otherwise override.
 // The caller must remove the returned path.
 func writePrivateConfig(dir, name, bankSelect string) (string, error) {
-	f, err := os.CreateTemp(dir, "midi-cli-*.cfg")
+	f, err := os.CreateTemp(dir, "midi-kit-*.cfg")
 	if err != nil {
 		return "", err
 	}
@@ -357,7 +357,7 @@ func (w *readyWriter) Write(p []byte) (int, error) {
 
 // matchPort returns only the port containing this session's generated name as
 // a complete token. Real drivers decorate names, e.g.
-// "FLUID Synth (123):midi-cli-123-1 128:0", so the name is matched as a
+// "FLUID Synth (123):midi-kit-123-1 128:0", so the name is matched as a
 // substring with token boundaries; it never falls back to another synthesizer
 // or Midi Through.
 func matchPort(ports []drivers.Out, name string) drivers.Out {
@@ -395,12 +395,12 @@ func isTokenByte(b byte) bool {
 var portCounter atomic.Uint64
 
 func uniquePortName() string {
-	return fmt.Sprintf("midi-cli-%d-%d", os.Getpid(), portCounter.Add(1))
+	return fmt.Sprintf("midi-kit-%d-%d", os.Getpid(), portCounter.Add(1))
 }
 
 func prepareCommand(cmd *exec.Cmd) {
 	// A separate process group keeps the terminal's Ctrl-C from killing the
-	// synthesizer independently of midi-cli's own orderly cleanup.
+	// synthesizer independently of midi-kit's own orderly cleanup.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// FluidSynth's diagnostics are useful; its stdout is consumed by the
 	// readiness watcher instead.

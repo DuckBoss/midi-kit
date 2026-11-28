@@ -6,23 +6,23 @@ import (
 
 	"github.com/urfave/cli/v2"
 
-	"github.com/jason/midi-cli/internal/driver"
+	"github.com/jason/midi-kit/internal/driver"
 )
 
 // exitCodeMetadataKey carries an exit status chosen by a callback that cannot
 // return an error, such as an invalid help topic. App.Run has already finished
 // by the time run reads it, so driver cleanup still runs.
-const exitCodeMetadataKey = "midi-cli.exitCode"
+const exitCodeMetadataKey = "midi-kit.exitCode"
 
 // newApp builds the command-line application. Business logic lives in the
 // cmd* functions; this file only wires command names, flags and help.
 func newApp() *cli.App {
 	return &cli.App{
-		Name:  "midi-cli",
+		Name:  "midi-kit",
 		Usage: "inspect and play Standard MIDI Files",
-		UsageText: `midi-cli <command> [command options] <file.mid>
+		UsageText: `midi-kit <command> [command options] <file.mid>
 
-Run "midi-cli help <command>" for command help.`,
+Run "midi-kit help <command>" for command help.`,
 		Description:     "MIDI driver: " + driver.Name(),
 		Version:         version,
 		Writer:          os.Stdout,
@@ -78,7 +78,7 @@ func helpTopicNotFound(c *cli.Context, topic string) {
 // stderr.
 func rootAction(c *cli.Context) error {
 	if c.Args().Present() {
-		fmt.Fprintf(c.App.ErrWriter, "midi-cli: unknown command %q\n\n", c.Args().First())
+		fmt.Fprintf(c.App.ErrWriter, "midi-kit: unknown command %q\n\n", c.Args().First())
 	}
 	_ = cli.ShowAppHelp(c)
 	return cli.Exit("", 2)
@@ -87,7 +87,7 @@ func rootAction(c *cli.Context) error {
 // rootUsageError reports invalid root options like unknown commands: root help
 // on stdout, a diagnostic on stderr, and exit 2.
 func rootUsageError(c *cli.Context, err error, _ bool) error {
-	fmt.Fprintf(c.App.ErrWriter, "midi-cli: unknown command: %v\n\n", err)
+	fmt.Fprintf(c.App.ErrWriter, "midi-kit: unknown command: %v\n\n", err)
 	_ = cli.ShowAppHelp(c)
 	return cli.Exit("", 2)
 }

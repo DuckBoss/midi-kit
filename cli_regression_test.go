@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jason/midi-cli/internal/driver"
+	"github.com/jason/midi-kit/internal/driver"
 )
 
 // These tests run the real entry point in a child process. The child gets an
 // empty PATH so it can never find or start FluidSynth by accident.
 const (
-	cliHelperEnv     = "MIDI_CLI_REGRESSION_HELPER"
-	cliHelperArgsEnv = "MIDI_CLI_REGRESSION_HELPER_ARGS"
+	cliHelperEnv     = "MIDI_KIT_REGRESSION_HELPER"
+	cliHelperArgsEnv = "MIDI_KIT_REGRESSION_HELPER_ARGS"
 	cliHelperTimeout = 30 * time.Second
 )
 
@@ -37,10 +37,10 @@ func TestCLIHelperProcess(t *testing.T) {
 
 	var args []string
 	if err := json.Unmarshal([]byte(os.Getenv(cliHelperArgsEnv)), &args); err != nil {
-		fmt.Fprintf(os.Stderr, "midi-cli test helper: decoding arguments: %v\n", err)
+		fmt.Fprintf(os.Stderr, "midi-kit test helper: decoding arguments: %v\n", err)
 		os.Exit(96)
 	}
-	os.Args = append([]string{"midi-cli"}, args...)
+	os.Args = append([]string{"midi-kit"}, args...)
 	main()
 }
 
@@ -202,7 +202,7 @@ func TestCLIVersion(t *testing.T) {
 			result := runCLI(t, arg)
 			requireExit(t, result, 0)
 			requireStderrEmpty(t, result)
-			if want := "midi-cli version " + version + "\n"; result.stdout != want {
+			if want := "midi-kit version " + version + "\n"; result.stdout != want {
 				t.Fatalf("stdout = %q, want %q", result.stdout, want)
 			}
 		})

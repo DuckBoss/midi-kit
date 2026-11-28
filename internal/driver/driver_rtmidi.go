@@ -15,5 +15,5 @@ func Name() string { return "rtmidi" }
 func Hint() string {
 	return `Using the rtmidi backend. Make sure a MIDI synthesizer is running and
 connected (for example fluidsynth with an ALSA sequencer port), then run
-"midi-cli ports" to list it.`
+"midi-kit ports" to list it.`
 }

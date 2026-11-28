@@ -1,7 +1,11 @@
 # Builds
+/midi-kit
+/midi-kit.exe
+/dist/
+
+# Local binaries from before the rename
 /midi-cli
 /midi-cli.exe
-/dist/
 
 # Test data
 **/.test/

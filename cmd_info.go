@@ -7,14 +7,14 @@ import (
 
 	"github.com/urfave/cli/v2"
 
-	"github.com/jason/midi-cli/internal/summary"
+	"github.com/jason/midi-kit/internal/summary"
 )
 
 func infoCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "info",
 		Usage:     "show file header, tempo and duration",
-		UsageText: "midi-cli info <file.mid>",
+		UsageText: "midi-kit info <file.mid>",
 		ArgsUsage: "<file.mid>",
 		Action: func(c *cli.Context) error {
 			if c.NArg() != 1 {

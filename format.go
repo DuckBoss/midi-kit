@@ -7,7 +7,7 @@ import (
 
 	"gitlab.com/gomidi/midi/v2"
 
-	"github.com/jason/midi-cli/internal/summary"
+	"github.com/jason/midi-kit/internal/summary"
 )
 
 // formatDuration renders a duration as m:ss.t.

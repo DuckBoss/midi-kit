@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a local (not Fedora-distributed) RPM for midi-cli.
+# Build a local (not Fedora-distributed) RPM for midi-kit.
 #
 # Usage: packaging/fedora/build-rpm.sh [OUTPUT_DIR]
 #
@@ -14,7 +14,7 @@ usage() {
     cat <<'EOF'
 usage: packaging/fedora/build-rpm.sh [OUTPUT_DIR]
 
-Build a local midi-cli RPM from this checkout.
+Build a local midi-kit RPM from this checkout.
 
 Arguments:
   OUTPUT_DIR   Directory for the resulting .rpm (default: <project>/dist)
@@ -49,11 +49,11 @@ esac
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$script_dir/../.." && pwd)
-spec=$script_dir/midi-cli.spec
+spec=$script_dir/midi-kit.spec
 
 [ -f "$spec" ] || die "missing spec file: $spec"
 if [ ! -f "$repo_root/go.mod" ] || [ ! -f "$repo_root/main.go" ] || [ ! -d "$repo_root/internal" ]; then
-    die "$repo_root does not look like the midi-cli project"
+    die "$repo_root does not look like the midi-kit project"
 fi
 
 for tool in rpmbuild go tar gzip find sort; do
@@ -87,9 +87,9 @@ fi
 mkdir -p -- "$out_dir" || die "cannot create output directory: $out_dir"
 out_dir=$(cd -- "$out_dir" && pwd)
 
-scratch_root=${MIDI_CLI_RPM_SCRATCH:-/tmp/opencode}
+scratch_root=${MIDI_KIT_RPM_SCRATCH:-/tmp/opencode}
 mkdir -p -- "$scratch_root" || die "cannot create scratch directory: $scratch_root"
-scratch=$(mktemp -d "$scratch_root/midi-cli-rpmbuild.XXXXXXXX") ||
+scratch=$(mktemp -d "$scratch_root/midi-kit-rpmbuild.XXXXXXXX") ||
     die "cannot create a scratch directory under $scratch_root"
 cleanup() {
     rm -rf -- "$scratch"
@@ -109,7 +109,7 @@ mkdir -p -- \
 # Excluded by construction: .git, testdata (including user MIDI files), any
 # pre-existing binary, and any existing vendor directory.
 stage_parent=$scratch/source
-stage=$stage_parent/midi-cli-$version
+stage=$stage_parent/midi-kit-$version
 mkdir -p -- "$stage/internal"
 cp -- "$repo_root/go.mod" "$repo_root/go.sum" "$repo_root/README.md" "$stage/"
 
@@ -127,10 +127,10 @@ while IFS= read -r -d '' file; do
 done < <(find "$repo_root/internal" -type f -name '*.go' -print0)
 
 tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
-    -C "$stage_parent" -cf - "midi-cli-$version" |
-    gzip -n -9 >"$topdir/SOURCES/midi-cli-$version.tar.gz"
+    -C "$stage_parent" -cf - "midi-kit-$version" |
+    gzip -n -9 >"$topdir/SOURCES/midi-kit-$version.tar.gz"
 
-printf 'Building midi-cli-%s RPM in scratch %s\n' "$version" "$scratch"
+printf 'Building midi-kit-%s RPM in scratch %s\n' "$version" "$scratch"
 if ! rpmbuild -bb --define "_topdir $topdir" "$spec"; then
     die "rpmbuild failed; the project tree was not modified"
 fi

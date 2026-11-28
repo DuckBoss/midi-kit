@@ -22,10 +22,10 @@ import (
 
 // TestSynthHelperProcess is re-executed as a stand-in for fluidsynth.
 func TestSynthHelperProcess(t *testing.T) {
-	if os.Getenv("MIDI_CLI_SYNTH_HELPER") != "1" {
+	if os.Getenv("MIDI_KIT_SYNTH_HELPER") != "1" {
 		return
 	}
-	switch os.Getenv("MIDI_CLI_SYNTH_HELPER_MODE") {
+	switch os.Getenv("MIDI_KIT_SYNTH_HELPER_MODE") {
 	case "exit-now":
 		os.Exit(0)
 	case "exit-after-port":
@@ -140,8 +140,8 @@ func testEnvironment(t *testing.T, mode string) (*startEnvironment, *commandCall
 			}
 			cmd := exec.Command(exe, "-test.run=^TestSynthHelperProcess$")
 			cmd.Env = append(os.Environ(),
-				"MIDI_CLI_SYNTH_HELPER=1",
-				"MIDI_CLI_SYNTH_HELPER_MODE="+mode,
+				"MIDI_KIT_SYNTH_HELPER=1",
+				"MIDI_KIT_SYNTH_HELPER_MODE="+mode,
 			)
 			call.cmd = cmd
 			return cmd
@@ -230,7 +230,7 @@ func TestStartSucceedsWithPinnedConfigAndCloseRequestsQuit(t *testing.T) {
 	}
 	assertConfigDirEmpty(t, env.configDir)
 
-	if !strings.HasPrefix(name, fmt.Sprintf("midi-cli-%d-", os.Getpid())) {
+	if !strings.HasPrefix(name, fmt.Sprintf("midi-kit-%d-", os.Getpid())) {
 		t.Fatalf("port name %q is not private to this process", name)
 	}
 	if session.Port != matching {
@@ -536,7 +536,7 @@ func TestSoundfontResolution(t *testing.T) {
 }
 
 func TestMatchPortRequiresCompleteUniqueToken(t *testing.T) {
-	name := "midi-cli-4242-1"
+	name := "midi-kit-4242-1"
 	decorated := &fakePort{name: "FLUID Synth (4242):" + name + " 128:0"}
 	midicat := &fakePort{name: "FLUID Synth (4242):" + name + ":0"}
 	tests := []struct {
@@ -588,7 +588,7 @@ func TestMatchPortRequiresCompleteUniqueToken(t *testing.T) {
 }
 
 func TestReadyWriterRequiresExactEchoResponse(t *testing.T) {
-	const marker = "midi-cli-4242-1-ready"
+	const marker = "midi-kit-4242-1-ready"
 	tests := []struct {
 		label  string
 		writes []string
@@ -596,7 +596,7 @@ func TestReadyWriterRequiresExactEchoResponse(t *testing.T) {
 	}{
 		{label: "plain response", writes: []string{marker + "\n"}, ready: true},
 		{label: "prompt response", writes: []string{"> " + marker + "\n"}, ready: true},
-		{label: "split response", writes: []string{"> midi-cli-4242-1-", "ready\n"}, ready: true},
+		{label: "split response", writes: []string{"> midi-kit-4242-1-", "ready\n"}, ready: true},
 		{label: "command echo", writes: []string{"echo " + marker + "\n"}, ready: false},
 		{label: "prompted command echo", writes: []string{"> echo " + marker + "\n"}, ready: false},
 	}
