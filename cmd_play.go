@@ -39,22 +39,22 @@ type playOptions struct {
 func playCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "play",
-		Usage:     "play a MIDI file via FluidSynth (Linux) or a MIDI port",
+		Usage:     "play a MIDI file or directory via FluidSynth (Linux) or a MIDI port",
 		UsageText: "midi-kit play [flags] <file.mid|directory>",
 		ArgsUsage: "<file.mid|directory>",
 		Description: `With a MIDI-enabled build on Linux, omitting --port starts FluidSynth and uses
 your default audio output.
 
-Normal playback takes one MIDI file and selects all of its tracks by default.
-A directory is not played yet: --dry-run lists its top-level .mid and .midi
-files in filename order, one playlist entry per file.`,
+A directory queues its top-level .mid and .midi files in filename order and
+plays each file completely before the next. Options such as --tracks, --speed
+and --limit apply to every file.`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "port", Usage: "send to an existing MIDI port by name or number"},
 			&cli.StringFlag{Name: "soundfont", Usage: "SoundFont for automatic FluidSynth playback"},
 			&cli.StringFlag{Name: "bank-select", Usage: "FluidSynth bank selection (e.g. mma for OSRS)"},
 			&cli.StringFlag{Name: "tracks", Usage: "tracks to play, e.g. 1,3 or 1-3 (default: all)"},
 			&cli.Float64Flag{Name: "speed", Value: 1.0, Usage: "playback speed multiplier"},
-			&cli.BoolFlag{Name: "dry-run", Usage: "print events without sending MIDI; with a directory, list its files", DisableDefaultText: true},
+			&cli.BoolFlag{Name: "dry-run", Usage: "print events without sending MIDI; previews every playlist file", DisableDefaultText: true},
 			&cli.BoolFlag{Name: "verbose", Usage: "print every message while playing", DisableDefaultText: true},
 			&cli.IntFlag{Name: "limit", Value: 200, Usage: "max events printed by --dry-run, 0 = all"},
 		},
@@ -104,6 +104,10 @@ func (opts playOptions) validate() error {
 	return nil
 }
 
+// errPlaylistStopped marks playback interrupted by an intentional cancel;
+// stopError reports it once. Unexpected synthesizer exits return their cause.
+var errPlaylistStopped = errors.New("playlist stopped")
+
 func cmdPlay(opts playOptions) error {
 	// Resolve the input before any driver or synthesizer check so directories
 	// that cannot be read or have no MIDI files fail without touching outputs.
@@ -111,98 +115,214 @@ func cmdPlay(opts playOptions) error {
 	if err != nil {
 		return err
 	}
-	if source.IsDir {
-		if !opts.DryRun {
-			return fmt.Errorf("directory playback is not yet supported: %s contains %d MIDI file(s); use --dry-run to list them", source.Path, len(source.Files))
-		}
-		printPlaylist(source.Files)
-		return nil
-	}
 
-	if !driver.Active() && !opts.DryRun {
-		return errors.New("cannot play: " + driver.Hint())
+	files := source.Files
+	if !source.IsDir {
+		files = []string{source.Path}
 	}
+	if opts.DryRun {
+		return previewPlaylist(files, source.IsDir, opts)
+	}
+	return playPlaylist(files, source.IsDir, opts)
+}
 
-	s, err := midifile.Read(source.Path)
+// prepareTimeline reads one file and builds its own whole-file timeline. Read
+// errors already name the path; later errors gain the path for directories.
+func prepareTimeline(path, tracks string, playlist bool) (*timeline.Timeline, []int, error) {
+	s, err := midifile.Read(path)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	selected, err := timeline.ParseTracks(opts.Tracks, len(s.Tracks))
+	selected, err := timeline.ParseTracks(tracks, len(s.Tracks))
 	if err != nil {
-		return err
+		return nil, nil, playlistError(playlist, path, err)
 	}
 	tl, err := timeline.Build(s, selected)
 	if err != nil {
+		return nil, nil, playlistError(playlist, path, err)
+	}
+	return tl, selected, nil
+}
+
+// playlistError adds the current entry's path to directory playback errors.
+func playlistError(playlist bool, path string, err error) error {
+	if !playlist {
 		return err
 	}
-	if len(tl.Events) == 0 {
-		if opts.DryRun {
-			fmt.Println("No playable events in the selected tracks.")
-			return nil
+	return fmt.Errorf("%s: %w", path, err)
+}
+
+func previewPlaylist(files []string, playlist bool, opts playOptions) error {
+	for i, path := range files {
+		tl, _, err := prepareTimeline(path, opts.Tracks, playlist)
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("no playable events in the selected tracks")
-	}
-
-	if opts.DryRun {
+		if len(tl.Events) == 0 {
+			if !playlist {
+				fmt.Println("No playable events in the selected tracks.")
+				return nil
+			}
+			return playlistError(true, path, errors.New("no playable events in the selected tracks"))
+		}
+		if playlist {
+			if i > 0 {
+				fmt.Println()
+			}
+			fmt.Printf("File: %s\n", path)
+		}
 		printTimeline(tl, opts.Limit)
-		return nil
 	}
+	return nil
+}
 
+func playPlaylist(files []string, playlist bool, opts playOptions) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 
-	var out drivers.Out
-	var managed *synth.Session
+	var (
+		out     drivers.Out
+		managed *synth.Session
+	)
+	defer func() {
+		if out != nil {
+			out.Close()
+		}
+		if managed != nil {
+			managed.Close()
+		}
+	}()
+
+	var lastUsed []uint8
+	for i, path := range files {
+		if ctx.Err() != nil {
+			return stopError(ctx, playlist, path)
+		}
+
+		tl, selected, err := prepareTimeline(path, opts.Tracks, playlist)
+		if err != nil {
+			return err
+		}
+		if len(tl.Events) == 0 {
+			return playlistError(playlist, path, errors.New("no playable events in the selected tracks"))
+		}
+		if ctx.Err() != nil {
+			return stopError(ctx, playlist, path)
+		}
+
+		if out == nil {
+			out, managed, err = startPlaybackOutput(ctx, opts, cancel)
+			if err != nil {
+				if errors.Is(err, context.Canceled) {
+					return stopError(ctx, playlist, path)
+				}
+				return playlistError(playlist, path, err)
+			}
+		}
+		if ctx.Err() != nil {
+			return stopError(ctx, playlist, path)
+		}
+
+		used := usedChannels(tl.Events)
+		lastUsed = used
+		if err := playOneFile(ctx, out, managed, path, tl, selected, used, opts, playlist); err != nil {
+			if errors.Is(err, errPlaylistStopped) {
+				return stopError(ctx, playlist, path)
+			}
+			return playlistError(playlist, path, err)
+		}
+
+		if ctx.Err() != nil {
+			silence(out, used)
+			return stopError(ctx, playlist, path)
+		}
+		if i == len(files)-1 {
+			break
+		}
+		if err := out.Send(midi.Reset()); err != nil {
+			silence(out, used)
+			return playlistError(playlist, path, fmt.Errorf("resetting MIDI before the next file: %w", err))
+		}
+	}
+
+	if playlist && out != nil {
+		// Best-effort cleanup after the final directory entry.
+		silence(out, lastUsed)
+	}
+	return nil
+}
+
+// stopError reports intentional cancellation once. An unexpected context
+// cause, such as FluidSynth exiting, is returned with the current directory
+// entry's path.
+func stopError(ctx context.Context, playlist bool, path string) error {
+	if cause := context.Cause(ctx); !errors.Is(cause, context.Canceled) {
+		return playlistError(playlist, path, cause)
+	}
+	fmt.Println("\nStopped.")
+	return nil
+}
+
+// startPlaybackOutput selects and opens the destination once for the whole
+// playlist, after the first playable file has been prepared.
+func startPlaybackOutput(ctx context.Context, opts playOptions, cancel context.CancelCauseFunc) (drivers.Out, *synth.Session, error) {
+	if !driver.Active() {
+		return nil, nil, errors.New("cannot play: " + driver.Hint())
+	}
+
+	var (
+		out     drivers.Out
+		managed *synth.Session
+		err     error
+	)
 	if opts.Port == "" && synth.Supported() {
 		managed, err = synth.Start(ctx, opts.Synth)
 		if err != nil {
-			if ctx.Err() != nil {
-				fmt.Println("Stopped.")
-				return nil
-			}
-			return err
+			return nil, nil, err
 		}
-		defer managed.Close()
 		out = managed.Port
 
 		// Wake the event scheduler if the synthesizer dies during playback.
-		playCtx, cancel := context.WithCancelCause(ctx)
-		defer cancel(nil)
 		go func() {
 			select {
 			case <-managed.Done():
 				cancel(managed.ExitError())
-			case <-playCtx.Done():
+			case <-ctx.Done():
 			}
 		}()
-		ctx = playCtx
 	} else {
 		if opts.Synth.SoundFont != "" {
-			return fmt.Errorf("--soundfont requires automatic FluidSynth playback on Linux")
+			return nil, nil, fmt.Errorf("--soundfont requires automatic FluidSynth playback on Linux")
 		}
 		if opts.Synth.BankSelect != "" {
-			return fmt.Errorf("--bank-select requires automatic FluidSynth playback on Linux")
+			return nil, nil, fmt.Errorf("--bank-select requires automatic FluidSynth playback on Linux")
 		}
 		out, err = findOut(opts.Port)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
 	// gomidi's FindOutPort returns a closed port. Open is safe on an already-open port.
 	if err := out.Open(); err != nil {
-		return fmt.Errorf("opening MIDI output %q: %w", out.String(), err)
+		if managed != nil {
+			managed.Close()
+		}
+		return nil, nil, fmt.Errorf("opening MIDI output %q: %w", out.String(), err)
 	}
-	defer out.Close()
+	return out, managed, nil
+}
 
-	used := usedChannels(tl.Events)
+func playOneFile(ctx context.Context, out drivers.Out, managed *synth.Session, path string, tl *timeline.Timeline, selected []int, used []uint8, opts playOptions, playlist bool) error {
 	interrupted := func() error {
 		silence(out, used)
 		if cause := context.Cause(ctx); !errors.Is(cause, context.Canceled) {
 			return cause
 		}
-		fmt.Println("\nStopped.")
-		return nil
+		return errPlaylistStopped
 	}
+
 	scope := "all tracks"
 	if len(selected) > 0 {
 		scope = "tracks " + timeline.FormatTracks(selected)
@@ -212,14 +332,12 @@ func cmdPlay(opts playOptions) error {
 		destination = "FluidSynth"
 	}
 	fmt.Printf("Playing %s (%s) on %q — %d events, %s (Ctrl-C to stop)\n",
-		opts.Path, scope, destination, len(tl.Events), formatDuration(tl.Duration))
+		path, scope, destination, len(tl.Events), formatDuration(tl.Duration))
 
 	start := time.Now()
 	for _, ev := range tl.Events {
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			return interrupted()
-		default:
 		}
 
 		target := time.Duration(float64(ev.At) / opts.Speed)
@@ -233,6 +351,9 @@ func cmdPlay(opts playOptions) error {
 			}
 		}
 
+		if ctx.Err() != nil {
+			return interrupted()
+		}
 		if err := out.Send(ev.Msg); err != nil {
 			silence(out, used)
 			return fmt.Errorf("sending MIDI: %w", err)
@@ -242,14 +363,27 @@ func cmdPlay(opts playOptions) error {
 		}
 	}
 
+	// Directory entries play out their full length, including trailing End Of
+	// Track silence. Single files keep their original last-event timing plus
+	// the managed synth drain.
+	var end time.Time
+	if playlist {
+		end = start.Add(time.Duration(float64(tl.Duration) / opts.Speed))
+	}
 	if managed != nil {
-		// Allow the private synth to render the last events before we stop it.
-		drain := time.NewTimer(250 * time.Millisecond)
-		defer drain.Stop()
-		select {
-		case <-ctx.Done():
-			return interrupted()
-		case <-drain.C:
+		if drain := time.Now().Add(250 * time.Millisecond); end.IsZero() || drain.After(end) {
+			end = drain
+		}
+	}
+	if !end.IsZero() {
+		if wait := time.Until(end); wait > 0 {
+			timer := time.NewTimer(wait)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return interrupted()
+			case <-timer.C:
+			}
 		}
 	}
 	fmt.Printf("Done in %s.\n", time.Since(start).Round(10*time.Millisecond))

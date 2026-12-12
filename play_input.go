@@ -55,10 +55,3 @@ func isMIDIFile(name string) bool {
 		return false
 	}
 }
-
-// printPlaylist writes one discovered file path per line.
-func printPlaylist(files []string) {
-	for _, file := range files {
-		fmt.Println(file)
-	}
-}

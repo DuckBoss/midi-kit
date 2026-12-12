@@ -33,13 +33,16 @@ func requireMkdir(t *testing.T, path string) {
 	}
 }
 
-// playlistLines splits a directory dry-run listing into one path per line.
-func playlistLines(t *testing.T, result cliResult) []string {
+// previewFileHeaders returns the file path from each per-file dry-run header.
+func previewFileHeaders(t *testing.T, result cliResult) []string {
 	t.Helper()
-	if result.stdout == "" {
-		return nil
+	var headers []string
+	for _, line := range strings.Split(result.stdout, "\n") {
+		if path, ok := strings.CutPrefix(line, "File: "); ok {
+			headers = append(headers, path)
+		}
 	}
-	return strings.Split(strings.TrimSuffix(result.stdout, "\n"), "\n")
+	return headers
 }
 
 func requireStderrNotContains(t *testing.T, result cliResult, unwanted string) {
@@ -60,13 +63,11 @@ func requireNoOutputSetup(t *testing.T, result cliResult) {
 func TestCLIPlayDirectoryDryRun(t *testing.T) {
 	dir := t.TempDir()
 
-	// Deliberately create entries out of filename order. Beta.Midi is a real
-	// multi-track MIDI file, which must still contribute exactly one entry.
-	writePlaylistFile(t, filepath.Join(dir, "zeta.MID"))
-	writePlaylistFile(t, filepath.Join(dir, "gamma.mIdI"))
-	writePlaylistFile(t, filepath.Join(dir, "alpha.mid"))
-	writeDemoCopy(t, filepath.Join(dir, "Beta.Midi"))
-	writePlaylistFile(t, filepath.Join(dir, "delta.MIDI"))
+	// Deliberately create real MIDI entries out of filename order. Each is a
+	// multi-track demo, but must appear as exactly one playlist entry.
+	for _, name := range []string{"zeta.MID", "gamma.mIdI", "alpha.mid", "Beta.Midi", "delta.MIDI"} {
+		writeDemoCopy(t, filepath.Join(dir, name))
+	}
 
 	// Entries discovery must ignore: other extensions, extensionless names,
 	// nested directories (even ones named like MIDI files) and their contents.
@@ -80,7 +81,7 @@ func TestCLIPlayDirectoryDryRun(t *testing.T) {
 	requireMkdir(t, filepath.Join(dir, "subdir"))
 	writePlaylistFile(t, filepath.Join(dir, "subdir", "deeper.midi"))
 
-	want := []string{
+	wantFiles := []string{
 		filepath.Join(dir, "Beta.Midi"),
 		filepath.Join(dir, "alpha.mid"),
 		filepath.Join(dir, "delta.MIDI"),
@@ -88,21 +89,23 @@ func TestCLIPlayDirectoryDryRun(t *testing.T) {
 		filepath.Join(dir, "zeta.MID"),
 	}
 
-	first := runCLI(t, "play", "--dry-run", dir)
-	requireExit(t, first, 0)
-	requireStderrEmpty(t, first)
-	if got := playlistLines(t, first); !slices.Equal(got, want) {
-		t.Fatalf("playlist = %#v, want %#v\n%s", got, want, first.dump())
-	}
-	for _, unwanted := range []string{"Selected tracks:", "Playable events:", "TIME\tTRK\tMESSAGE"} {
-		requireStdoutNotContains(t, first, unwanted)
+	result := runCLI(t, "play", "--dry-run", "--tracks", "1", "--limit", "1", dir)
+	requireExit(t, result, 0)
+	requireStderrEmpty(t, result)
+	if got := previewFileHeaders(t, result); !slices.Equal(got, wantFiles) {
+		t.Fatalf("preview files = %#v, want %#v\n%s", got, wantFiles, result.dump())
 	}
 
-	second := runCLI(t, "play", "--dry-run", dir)
-	requireExit(t, second, 0)
-	requireStderrEmpty(t, second)
-	if second.stdout != first.stdout {
-		t.Fatalf("playlist order changed between runs:\nfirst:\n%s\nsecond:\n%s", first.stdout, second.stdout)
+	// The options and preview limit apply inside every file, not once across
+	// the playlist. Track 1 of the demo has 28 events, 27 beyond --limit 1.
+	for _, want := range []string{
+		"Selected tracks: 1",
+		"Playable events: 28 · duration 0:08.0",
+		"27 more events",
+	} {
+		if got := strings.Count(result.stdout, want); got != len(wantFiles) {
+			t.Fatalf("%q appears %d times, want %d\n%s", want, got, len(wantFiles), result.dump())
+		}
 	}
 }
 
@@ -141,16 +144,23 @@ func TestCLIPlayDirectoryErrors(t *testing.T) {
 		requireNoOutputSetup(t, result)
 	})
 
-	t.Run("directory playback requires dry run", func(t *testing.T) {
+	t.Run("malformed middle entry stops before next preview", func(t *testing.T) {
 		dir := t.TempDir()
-		writePlaylistFile(t, filepath.Join(dir, "song.mid"))
+		first := filepath.Join(dir, "a.mid")
+		middle := filepath.Join(dir, "b.mid")
+		last := filepath.Join(dir, "c.mid")
+		writeDemoCopy(t, first)
+		if err := os.WriteFile(middle, []byte("not a midi file!"), 0o644); err != nil {
+			t.Fatalf("writing %s: %v", middle, err)
+		}
+		writeDemoCopy(t, last)
 
-		result := runCLI(t, "play", dir)
+		result := runCLI(t, "play", "--dry-run", dir)
 		requireExit(t, result, 1)
-		requireStdoutEmpty(t, result)
-		requireStderrContains(t, result, dir)
-		requireStderrContainsFold(t, result, "not yet supported")
-		requireStderrContains(t, result, "--dry-run")
+		requireStderrContains(t, result, middle)
+		requireStderrContainsFold(t, result, "invalid Standard MIDI File header")
+		requireStdoutContains(t, result, "File: "+first)
+		requireStdoutNotContains(t, result, "File: "+last)
 		requireNoOutputSetup(t, result)
 	})
 
