@@ -6,6 +6,12 @@ To bump the version, edit [`VERSION`](VERSION) at the repository root. Keep it
 to one line in `MAJOR.MINOR.PATCH` format. Every build embeds that value in the
 executable, and both the RPM and DEB read `VERSION` for their package metadata.
 
+Commit and push the `VERSION` bump before tagging a release. Tag that commit
+with `v<version>` (or `<version>`), then use `git show <tag>:VERSION` to check
+that the tag and file agree. Push the tag and select it when publishing the
+release on GitHub. Rerunning a release workflow won't pick up later commits
+on `main`.
+
 ## Tests
 
 ```sh
@@ -32,19 +38,20 @@ workflow**, then download the `midi-kit-windows-amd64` artifact from the run.
 
 ## Linux packaging and releases
 
-The [Linux packages workflow](.github/workflows/linux.yml) builds a Fedora 44
-x86-64 RPM and an Ubuntu 24.04 LTS amd64 DEB. These are standalone GitHub
-release packages, not official distribution packages.
+The [Linux packages workflow](.github/workflows/linux.yml) builds x86-64 RPMs
+for Fedora 44 and 45 and an amd64 DEB for Ubuntu 24.04 LTS. These are standalone
+GitHub release packages, not official distribution packages.
 
 The workflow runs on pull requests, pushes to `main`, manual dispatches, and
 published releases. To attach the packages, publish a GitHub release with a
 tag of `v<version>` (or `<version>`) matching `VERSION` on the tagged commit.
-The workflow attaches both packages only after both builds pass verification.
+The workflow attaches the packages only after all builds pass verification.
 
 To build without publishing, choose **Actions → Linux packages → Run
 workflow**, then download the artifacts from the run:
 
 - `midi-kit-fedora-44-x86_64`
+- `midi-kit-fedora-45-x86_64`
 - `midi-kit-ubuntu-24.04-amd64`
 
 ### Build packages locally
