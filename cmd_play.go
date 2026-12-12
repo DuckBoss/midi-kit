@@ -40,24 +40,28 @@ func playCommand() *cli.Command {
 	return &cli.Command{
 		Name:      "play",
 		Usage:     "play a MIDI file via FluidSynth (Linux) or a MIDI port",
-		UsageText: "midi-kit play [flags] <file.mid>",
-		ArgsUsage: "<file.mid>",
+		UsageText: "midi-kit play [flags] <file.mid|directory>",
+		ArgsUsage: "<file.mid|directory>",
 		Description: `With a MIDI-enabled build on Linux, omitting --port starts FluidSynth and uses
-your default audio output.`,
+your default audio output.
+
+Normal playback takes one MIDI file and selects all of its tracks by default.
+A directory is not played yet: --dry-run lists its top-level .mid and .midi
+files in filename order, one playlist entry per file.`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "port", Usage: "send to an existing MIDI port by name or number"},
 			&cli.StringFlag{Name: "soundfont", Usage: "SoundFont for automatic FluidSynth playback"},
 			&cli.StringFlag{Name: "bank-select", Usage: "FluidSynth bank selection (e.g. mma for OSRS)"},
 			&cli.StringFlag{Name: "tracks", Usage: "tracks to play, e.g. 1,3 or 1-3 (default: all)"},
 			&cli.Float64Flag{Name: "speed", Value: 1.0, Usage: "playback speed multiplier"},
-			&cli.BoolFlag{Name: "dry-run", Usage: "print events without sending MIDI", DisableDefaultText: true},
+			&cli.BoolFlag{Name: "dry-run", Usage: "print events without sending MIDI; with a directory, list its files", DisableDefaultText: true},
 			&cli.BoolFlag{Name: "verbose", Usage: "print every message while playing", DisableDefaultText: true},
 			&cli.IntFlag{Name: "limit", Value: 200, Usage: "max events printed by --dry-run, 0 = all"},
 		},
 		Action: func(c *cli.Context) error {
 			if c.NArg() != 1 {
 				_ = cli.ShowSubcommandHelp(c)
-				return fmt.Errorf("expected exactly one MIDI file")
+				return fmt.Errorf("expected exactly one MIDI file (file.mid) or directory")
 			}
 			opts := playOptions{
 				Port: c.String("port"),
@@ -101,11 +105,25 @@ func (opts playOptions) validate() error {
 }
 
 func cmdPlay(opts playOptions) error {
+	// Resolve the input before any driver or synthesizer check so directories
+	// that cannot be read or have no MIDI files fail without touching outputs.
+	source, err := resolvePlaySource(opts.Path)
+	if err != nil {
+		return err
+	}
+	if source.IsDir {
+		if !opts.DryRun {
+			return fmt.Errorf("directory playback is not yet supported: %s contains %d MIDI file(s); use --dry-run to list them", source.Path, len(source.Files))
+		}
+		printPlaylist(source.Files)
+		return nil
+	}
+
 	if !driver.Active() && !opts.DryRun {
 		return errors.New("cannot play: " + driver.Hint())
 	}
 
-	s, err := midifile.Read(opts.Path)
+	s, err := midifile.Read(source.Path)
 	if err != nil {
 		return err
 	}

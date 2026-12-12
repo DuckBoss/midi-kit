@@ -243,6 +243,7 @@ func TestCLICommandHelp(t *testing.T) {
 		command    string
 		hasFileArg bool
 		playFlag   []string
+		extra      []string
 	}{
 		{
 			command:    "info",
@@ -265,6 +266,9 @@ func TestCLICommandHelp(t *testing.T) {
 				"port", "soundfont", "bank-select", "tracks",
 				"speed", "dry-run", "verbose", "limit",
 			},
+			extra: []string{
+				"directory", "top-level", "filename order", ".midi",
+			},
 		},
 	}
 
@@ -279,6 +283,9 @@ func TestCLICommandHelp(t *testing.T) {
 			}
 			for _, flagName := range tc.playFlag {
 				requireStderrContains(t, result, flagName)
+			}
+			for _, want := range tc.extra {
+				requireStderrContains(t, result, want)
 			}
 		})
 	}
@@ -460,6 +467,23 @@ func TestCLIPlayDryRun(t *testing.T) {
 
 	t.Run("delimiter before file", func(t *testing.T) {
 		result := runCLI(t, "play", "--dry-run", "--", demoFile)
+		requireExit(t, result, 0)
+		requireStderrEmpty(t, result)
+		requireStdoutContains(t, result, "Selected tracks: 0,1,2,3")
+		requireStdoutContains(t, result, "Playable events: 54 · duration 0:08.0")
+	})
+
+	t.Run("file without .mid extension", func(t *testing.T) {
+		data, err := os.ReadFile(demoFile)
+		if err != nil {
+			t.Fatalf("reading %s: %v", demoFile, err)
+		}
+		path := filepath.Join(t.TempDir(), "song")
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatalf("writing %s: %v", path, err)
+		}
+
+		result := runCLI(t, "play", "--dry-run", path)
 		requireExit(t, result, 0)
 		requireStderrEmpty(t, result)
 		requireStdoutContains(t, result, "Selected tracks: 0,1,2,3")
