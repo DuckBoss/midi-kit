@@ -26,7 +26,7 @@ repositories. None of these dependencies are bundled.
 
 #### Install the Fedora RPM
 
-On Fedora 44 (`x86_64`):
+On Fedora 44/45/+ (`x86_64`):
 
 ```sh
 sudo dnf install ./midi-kit-*.rpm
