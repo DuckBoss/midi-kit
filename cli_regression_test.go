@@ -40,6 +40,12 @@ func TestCLIHelperProcess(t *testing.T) {
 		fmt.Fprintf(os.Stderr, "midi-kit test helper: decoding arguments: %v\n", err)
 		os.Exit(96)
 	}
+	if capture := os.Getenv(testCaptureFileEnv); capture != "" {
+		if err := installTestCaptureDriver(capture); err != nil {
+			fmt.Fprintf(os.Stderr, "midi-kit test helper: installing MIDI capture output: %v\n", err)
+			os.Exit(96)
+		}
+	}
 	os.Args = append([]string{"midi-kit"}, args...)
 	main()
 }

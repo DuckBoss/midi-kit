@@ -12,7 +12,7 @@ Jump to [Linux playback](#play-on-linux),
 ## Play on Linux
 
 Install a release package or [build from source](#build-from-source), then
-[play a file](#play-a-file).
+[play a file](#play-a-file) or [play a directory](#play-a-directory).
 
 ### Install a release package
 
@@ -119,6 +119,24 @@ midi-kit play --bank-select mma --soundfont "soundfont.sf2" "track.mid"
 Omitting `--bank-select` keeps FluidSynth's configured mode. The flag only
 applies to the managed FluidSynth process, not an explicit `--port`.
 
+### Play a directory
+
+```sh
+midi-kit play --dry-run --limit 1 "/path/to/MIDI collection"
+midi-kit play "/path/to/MIDI collection"
+```
+
+Each top-level regular file ending in `.mid` or `.midi` is one playlist entry,
+regardless of extension case or how many tracks it contains. Subdirectories
+are not scanned. Files play one at a time in case-sensitive filename order
+(for example, `B.mid` before `a.mid`). An empty playlist reports an error.
+
+The dry run previews each file in the same order without opening a MIDI port
+or starting FluidSynth. `--tracks` selects tracks within each file, not
+positions in the playlist; `--limit` caps the preview for each file. Press
+Ctrl-C to stop the entire playlist. A file error also stops playback without
+starting any later entries.
+
 ### Use an existing MIDI port
 
 `--port` bypasses automatic FluidSynth startup. Start or connect your
@@ -194,7 +212,7 @@ The demo contains a tempo track and parts for piano, bass, and strings. Track
 IDs start at 0, as shown by `tracks`; MIDI channels are displayed as 1–16. Use
 `--tracks 1,3` or `--tracks 1-3` to limit playback, or omit the flag to play
 all tracks. Tempo changes still apply when their track isn't selected. Put
-playback flags before the filename.
+playback flags before the file or directory path.
 
 `midi-kit help` and `midi-kit help <command>` print help to stdout;
 `<command> --help` prints that command's help to stderr.

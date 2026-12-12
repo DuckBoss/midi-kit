@@ -1,11 +1,23 @@
 package main
 
 import (
+	"encoding/hex"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"gitlab.com/gomidi/midi/v2"
+	"gitlab.com/gomidi/midi/v2/drivers"
+	"gitlab.com/gomidi/midi/v2/smf"
+
+	"github.com/jason/midi-kit/internal/driver"
 )
 
 func writePlaylistFile(t *testing.T, path string) {
@@ -58,6 +70,183 @@ func requireNoOutputSetup(t *testing.T, result cliResult) {
 	t.Helper()
 	requireStderrNotContains(t, result, "No MIDI port driver is compiled in")
 	requireStderrNotContains(t, result, "FluidSynth")
+}
+
+const (
+	// testCaptureFileEnv opts the re-exec helper into replacing its MIDI
+	// driver with a file-backed output. Only playback tests set it.
+	testCaptureFileEnv = "MIDI_KIT_TEST_CAPTURE_FILE"
+	// testCaptureInterruptEnv makes the capture output send SIGINT to its own
+	// process on the first note-on, standing in for Ctrl-C.
+	testCaptureInterruptEnv = "MIDI_KIT_TEST_CAPTURE_INTERRUPT"
+	testCapturePortName     = "midi-kit test capture"
+)
+
+func requireLivePortDriver(t *testing.T) {
+	t.Helper()
+	if !driver.Active() {
+		t.Skip("MIDI port driver is not compiled in; run with -tags midi")
+	}
+}
+
+// testCaptureDriver replaces the compiled-in driver in the re-exec helper. It
+// keeps the original registry key so drivers.Get still finds it, but exposes
+// only a file-backed output, so live playback tests need no synth or hardware.
+type testCaptureDriver struct {
+	name        string
+	path        string
+	interrupt   bool
+	interrupted bool
+	start       time.Time
+	port        *testCapturePort
+}
+
+type testCapturePort struct {
+	driver *testCaptureDriver
+	open   bool
+}
+
+// installTestCaptureDriver replaces the registered driver with the capture
+// driver, writing every sent message and its monotonic elapsed time to path.
+func installTestCaptureDriver(path string) error {
+	current := drivers.Get()
+	if current == nil {
+		return errors.New("no MIDI driver registered")
+	}
+	d := &testCaptureDriver{
+		name:      current.String(),
+		path:      path,
+		interrupt: os.Getenv(testCaptureInterruptEnv) == "1",
+		start:     time.Now(),
+	}
+	d.port = &testCapturePort{driver: d}
+	drivers.Register(d)
+	return nil
+}
+
+func (d *testCaptureDriver) String() string             { return d.name }
+func (d *testCaptureDriver) Ins() ([]drivers.In, error) { return nil, nil }
+func (d *testCaptureDriver) Outs() ([]drivers.Out, error) {
+	return []drivers.Out{d.port}, nil
+}
+func (d *testCaptureDriver) Close() error { return d.port.Close() }
+
+func (p *testCapturePort) Open() error             { p.open = true; return nil }
+func (p *testCapturePort) Close() error            { p.open = false; return nil }
+func (p *testCapturePort) IsOpen() bool            { return p.open }
+func (p *testCapturePort) Number() int             { return 0 }
+func (p *testCapturePort) String() string          { return testCapturePortName }
+func (p *testCapturePort) Underlying() interface{} { return nil }
+func (p *testCapturePort) Send(data []byte) error {
+	if !p.open {
+		return drivers.ErrPortClosed
+	}
+	return p.driver.record(data)
+}
+
+// record appends one line per message: elapsed nanoseconds and hex bytes. The
+// file is opened per message so the parent can read it after process exit.
+func (d *testCaptureDriver) record(data []byte) error {
+	f, err := os.OpenFile(d.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	_, writeErr := fmt.Fprintf(f, "%d %x\n", time.Since(d.start).Nanoseconds(), data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+
+	// The production signal handler is installed before the first message is
+	// sent. Interrupt once so the event wait observes cancellation.
+	if d.interrupt && !d.interrupted && isNoteOn(data) {
+		d.interrupted = true
+		proc, err := os.FindProcess(os.Getpid())
+		if err != nil {
+			return err
+		}
+		if err := proc.Signal(os.Interrupt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func isNoteOn(data []byte) bool {
+	return len(data) == 3 && data[0]&0xF0 == 0x90 && data[2] > 0
+}
+
+// capturedMessage is one message recorded by the test capture driver.
+type capturedMessage struct {
+	at   time.Duration
+	data []byte
+}
+
+func readCapture(t *testing.T, path string) []capturedMessage {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		t.Fatalf("reading capture file %s: %v", path, err)
+	}
+
+	var messages []capturedMessage
+	for n, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			t.Fatalf("capture line %d = %q; want elapsed and hex message", n+1, line)
+		}
+		ns, err := strconv.ParseInt(fields[0], 10, 64)
+		if err != nil {
+			t.Fatalf("capture line %d elapsed %q: %v", n+1, fields[0], err)
+		}
+		data, err := hex.DecodeString(fields[1])
+		if err != nil {
+			t.Fatalf("capture line %d message %q: %v", n+1, fields[1], err)
+		}
+		messages = append(messages, capturedMessage{at: time.Duration(ns), data: data})
+	}
+	return messages
+}
+
+func capturedNoteOns(messages []capturedMessage) []uint8 {
+	var keys []uint8
+	for _, msg := range messages {
+		if isNoteOn(msg.data) {
+			keys = append(keys, msg.data[1])
+		}
+	}
+	return keys
+}
+
+// writeTinyMIDI writes a one-track SMF with one note and an explicit trailing
+// End Of Track, so tests control both note order and playlist duration.
+func writeTinyMIDI(t *testing.T, path string, key uint8, onTick, offTick, endTick uint32) {
+	t.Helper()
+	if onTick > offTick || offTick > endTick {
+		t.Fatalf("invalid fixture timing: on %d, off %d, end %d", onTick, offTick, endTick)
+	}
+	var track smf.Track
+	track.Add(onTick, midi.NoteOn(0, key, 100))
+	track.Add(offTick-onTick, midi.NoteOff(0, key))
+	track.Close(endTick - offTick)
+
+	s := smf.New()
+	s.TimeFormat = smf.MetricTicks(480)
+	if err := s.Add(track); err != nil {
+		t.Fatalf("adding fixture track: %v", err)
+	}
+	if err := s.WriteFile(path); err != nil {
+		t.Fatalf("writing fixture %s: %v", path, err)
+	}
 }
 
 func TestCLIPlayDirectoryDryRun(t *testing.T) {
@@ -182,4 +371,144 @@ func TestCLIPlayDirectoryErrors(t *testing.T) {
 		requireStderrContainsFold(t, result, "permission denied")
 		requireNoOutputSetup(t, result)
 	})
+}
+
+func TestCLIPlayDirectoryPlayback(t *testing.T) {
+	requireLivePortDriver(t)
+
+	dir := t.TempDir()
+	capture := filepath.Join(t.TempDir(), "capture.txt")
+	t.Setenv(testCaptureFileEnv, capture)
+
+	// Create the later filename first so playback must follow filename order,
+	// not creation order. a.midi runs for 480 ticks (0.5s at 120 BPM) before
+	// b.MID may start.
+	writeTinyMIDI(t, filepath.Join(dir, "b.MID"), 64, 0, 240, 240)
+	writeTinyMIDI(t, filepath.Join(dir, "a.midi"), 62, 0, 240, 480)
+
+	// These must not be queued or played.
+	writePlaylistFile(t, filepath.Join(dir, "notes.txt"))
+	requireMkdir(t, filepath.Join(dir, "sub"))
+	writeTinyMIDI(t, filepath.Join(dir, "sub", "nested.mid"), 67, 0, 240, 240)
+
+	result := runCLI(t, "play", "--port", testCapturePortName, dir)
+	requireExit(t, result, 0)
+	requireStderrEmpty(t, result)
+	requireStdoutContains(t, result, "Playing "+filepath.Join(dir, "a.midi"))
+	requireStdoutContains(t, result, "Playing "+filepath.Join(dir, "b.MID"))
+
+	messages := readCapture(t, capture)
+	if got, want := capturedNoteOns(messages), []uint8{62, 64}; !slices.Equal(got, want) {
+		t.Fatalf("note-ons = %v, want %v\ncapture: %v\n%s", got, want, messages, result.dump())
+	}
+
+	firstOn, secondOn, reset := -1, -1, -1
+	for i, msg := range messages {
+		switch {
+		case isNoteOn(msg.data):
+			if firstOn < 0 {
+				firstOn = i
+			} else if secondOn < 0 {
+				secondOn = i
+			}
+		case len(msg.data) == 1 && msg.data[0] == midi.Reset()[0]:
+			reset = i
+		}
+	}
+	if gap := messages[secondOn].at - messages[firstOn].at; gap < 450*time.Millisecond {
+		t.Fatalf("second file note-on after %s; want the first file to finish first\ncapture: %v", gap, messages)
+	}
+	if reset <= firstOn || reset >= secondOn {
+		t.Fatalf("reset at index %d; want it between the files (%d and %d)\ncapture: %v", reset, firstOn, secondOn, messages)
+	}
+}
+
+func TestCLIPlayDirectoryStopsOnFileError(t *testing.T) {
+	requireLivePortDriver(t)
+
+	dir := t.TempDir()
+	capture := filepath.Join(t.TempDir(), "capture.txt")
+	t.Setenv(testCaptureFileEnv, capture)
+
+	first := filepath.Join(dir, "a.mid")
+	middle := filepath.Join(dir, "b.mid")
+	last := filepath.Join(dir, "c.mid")
+	writeTinyMIDI(t, first, 60, 0, 240, 240)
+	if err := os.WriteFile(middle, []byte("not a midi file!"), 0o644); err != nil {
+		t.Fatalf("writing %s: %v", middle, err)
+	}
+	writeTinyMIDI(t, last, 66, 0, 240, 240)
+
+	result := runCLI(t, "play", "--port", testCapturePortName, dir)
+	requireExit(t, result, 1)
+	requireStderrContains(t, result, middle)
+	requireStderrContainsFold(t, result, "invalid Standard MIDI File header")
+	requireStdoutContains(t, result, "Playing "+first)
+
+	if got, want := capturedNoteOns(readCapture(t, capture)), []uint8{60}; !slices.Equal(got, want) {
+		t.Fatalf("note-ons = %v, want only the first file's %v\n%s", got, want, result.dump())
+	}
+}
+
+func TestCLIPlayDirectoryInterrupt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Interrupt is not supported on Windows")
+	}
+	requireLivePortDriver(t)
+
+	dir := t.TempDir()
+	capture := filepath.Join(t.TempDir(), "capture.txt")
+	t.Setenv(testCaptureFileEnv, capture)
+	t.Setenv(testCaptureInterruptEnv, "1")
+
+	// The first file keeps a note sounding for 960 ticks (1s), leaving the
+	// event wait enough time to observe the signal sent on its note-on.
+	writeTinyMIDI(t, filepath.Join(dir, "a.mid"), 60, 0, 960, 960)
+	writeTinyMIDI(t, filepath.Join(dir, "b.mid"), 64, 0, 240, 240)
+
+	result := runCLI(t, "play", "--port", testCapturePortName, dir)
+	requireExit(t, result, 0)
+	requireStderrEmpty(t, result)
+	requireStdoutContains(t, result, "Stopped.")
+
+	messages := readCapture(t, capture)
+	if got, want := capturedNoteOns(messages), []uint8{60}; !slices.Equal(got, want) {
+		t.Fatalf("note-ons = %v, want only the first file's %v\n%s", got, want, result.dump())
+	}
+
+	var controls []uint8
+	for _, msg := range messages {
+		if len(msg.data) == 3 && msg.data[0] == 0xB0 {
+			controls = append(controls, msg.data[1])
+		}
+	}
+	for _, want := range []uint8{midi.AllSoundOff, midi.AllNotesOff} {
+		if !slices.Contains(controls, want) {
+			t.Fatalf("capture lacks silence controller %d; controllers = %v\n%s", want, controls, result.dump())
+		}
+	}
+}
+
+func TestCLIPlaySingleFilePlayback(t *testing.T) {
+	requireLivePortDriver(t)
+
+	capture := filepath.Join(t.TempDir(), "capture.txt")
+	t.Setenv(testCaptureFileEnv, capture)
+	path := filepath.Join(t.TempDir(), "solo.mid")
+	writeTinyMIDI(t, path, 65, 0, 240, 240)
+
+	result := runCLI(t, "play", "--port", testCapturePortName, path)
+	requireExit(t, result, 0)
+	requireStderrEmpty(t, result)
+	requireStdoutContains(t, result, "Playing "+path)
+
+	messages := readCapture(t, capture)
+	if got, want := capturedNoteOns(messages), []uint8{65}; !slices.Equal(got, want) {
+		t.Fatalf("note-ons = %v, want %v\n%s", got, want, result.dump())
+	}
+	for _, msg := range messages {
+		if len(msg.data) == 1 && msg.data[0] == midi.Reset()[0] {
+			t.Fatalf("single-file playback sent a playlist reset\n%s", result.dump())
+		}
+	}
 }
