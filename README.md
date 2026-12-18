@@ -119,6 +119,27 @@ midi-kit play --bank-select mma --soundfont "soundfont.sf2" "track.mid"
 Omitting `--bank-select` keeps FluidSynth's configured mode. The flag only
 applies to the managed FluidSynth process, not an explicit `--port`.
 
+### Render audio to a file
+
+Pass `--output PATH` to write the audio instead of playing it. The audio is
+rendered in real time with the same track selection, speed, SoundFont and
+bank-select mode as playback. FluidSynth picks the format from the file name
+extension (`.wav`, `.flac` and others) and overwrites an existing file.
+
+```sh
+midi-kit play --tracks 3 --soundfont "soundfont.sf2" --output "track.wav" "song.mid"
+```
+
+`--output -` writes a WAV stream to standard output, so another tool can
+convert or compress it:
+
+```sh
+midi-kit play --tracks 3 --output - "song.mid" | ffmpeg -i - "track.mp3"
+```
+
+With `--output`, status messages go to standard error, so the stream stays
+clean. `--output` cannot be combined with `--port` or `--dry-run`.
+
 ### Play a directory
 
 ```sh

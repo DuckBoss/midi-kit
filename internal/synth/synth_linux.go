@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,6 +47,7 @@ type startEnvironment struct {
 	lookPath       func(string) (string, error)
 	outs           func() ([]drivers.Out, error)
 	command        func(string, ...string) *exec.Cmd
+	stdout         func() *os.File
 	defaults       []string
 	configDir      string
 	startupTimeout time.Duration
@@ -57,6 +60,7 @@ func defaultEnvironment() *startEnvironment {
 		lookPath:       exec.LookPath,
 		outs:           drivers.Outs,
 		command:        exec.Command,
+		stdout:         func() *os.File { return os.Stdout },
 		defaults:       defaultSoundfonts,
 		startupTimeout: defaultStartupTimeout,
 		pollInterval:   defaultPollInterval,
@@ -95,7 +99,7 @@ or select an existing synthesizer MIDI port instead`)
 
 	name := uniquePortName()
 	readyMarker := name + "-ready"
-	cfgPath, err := writePrivateConfig(env.configDir, name, opts.BankSelect)
+	cfgPath, err := writePrivateConfig(env.configDir, name, opts)
 	if err != nil {
 		return nil, fmt.Errorf("creating private FluidSynth config: %w", err)
 	}
@@ -107,15 +111,28 @@ or select an existing synthesizer MIDI port instead`)
 	// -f file, in both its early and late config passes. The private -f file
 	// is therefore last and pins the port, channel count and any requested
 	// bank mode. -i is omitted so the interactive shell and readiness echo run.
-	args := []string{
-		"-q",
-		"-a", "pulseaudio",
+	//
+	// With Options.Output the audio goes to a file instead of the audio
+	// server. The sample rate and format are repeated in the private config,
+	// which FluidSynth loads after these options and which therefore wins.
+	audio := []string{"-a", "pulseaudio"}
+	if opts.Output != "" {
+		audio = []string{"-a", "file", "-r", strconv.Itoa(outputSampleRate), "-O", outputFormat}
+		if opts.Output == "-" {
+			// Descriptor 3 is the audio pipe, attached below.
+			audio = append(audio, "-T", "raw", "-o", "audio.file.name=/dev/fd/3")
+		} else {
+			audio = append(audio, "-o", "audio.file.name="+opts.Output)
+		}
+	}
+	args := append([]string{"-q"}, audio...)
+	args = append(args,
 		"-m", "alsa_seq",
 		"-p", name,
 		"-o", "midi.autoconnect=0",
 		"-f", cfgPath,
 		"--", sf,
-	}
+	)
 
 	cmd := env.command(fluid, args...)
 	prepareCommand(cmd)
@@ -134,9 +151,45 @@ or select an existing synthesizer MIDI port instead`)
 		done:    make(chan struct{}),
 		closeAt: env.closeTimeout,
 	}
+
+	var audioWrite *os.File
+	if opts.Output == "-" {
+		// midi-kit's stdout must not be handed to FluidSynth, which
+		// truncates the file it opens (evidence 34 and 35 of task 0001):
+		// that would blank the WAV header and what a shell redirect such as
+		// >> had preserved. The child writes to a private pipe instead and
+		// the stream is relayed to stdout behind the header.
+		sink := env.stdout()
+		// A vanished reader must surface as a write error, not kill midi-kit.
+		signal.Ignore(syscall.SIGPIPE)
+		if _, err := sink.Write(wavHeader()); err != nil {
+			_ = stdin.Close()
+			return nil, fmt.Errorf("writing the WAV header to stdout: %w", err)
+		}
+		audioRead, writeEnd, err := os.Pipe()
+		if err != nil {
+			_ = stdin.Close()
+			return nil, fmt.Errorf("creating the audio stream pipe: %w", err)
+		}
+		audioWrite = writeEnd
+		s.stream = &audioStream{out: sink, read: audioRead, done: make(chan struct{})}
+		cmd.ExtraFiles = []*os.File{writeEnd}
+	}
+
 	if err := s.start(); err != nil {
 		_ = stdin.Close()
+		if s.stream != nil {
+			// No relay is running yet; just release the pipe.
+			_ = audioWrite.Close()
+			_ = s.stream.read.Close()
+		}
 		return nil, fmt.Errorf("starting FluidSynth: %w", err)
+	}
+	if s.stream != nil {
+		go s.stream.relay(s)
+		// The child now holds the only write end, so the relay sees EOF as
+		// soon as FluidSynth exits.
+		_ = audioWrite.Close()
 	}
 
 	// The echo command is buffered until the interactive shell starts, which
@@ -217,15 +270,23 @@ func checkSoundfont(path string) error {
 // writePrivateConfig creates a 0600 command config that pins the settings an
 // implicit ~/.fluidsynth or /etc/fluidsynth.conf could otherwise override.
 // The caller must remove the returned path.
-func writePrivateConfig(dir, name, bankSelect string) (string, error) {
+func writePrivateConfig(dir, name string, opts Options) (string, error) {
 	f, err := os.CreateTemp(dir, "midi-kit-*.cfg")
 	if err != nil {
 		return "", err
 	}
 	path := f.Name()
 	content := fmt.Sprintf("set midi.portname %s\nset midi.autoconnect 0\nset synth.midi-channels 16\n", name)
-	if bankSelect != "" {
-		content += "set synth.midi-bank-select " + bankSelect + "\n"
+	if opts.BankSelect != "" {
+		content += "set synth.midi-bank-select " + opts.BankSelect + "\n"
+	}
+	if opts.Output != "" {
+		// FluidSynth applies -r and -O before it loads any config file, so a
+		// config file wins over them (evidence: task 0001, run 12). This file
+		// is loaded last, which keeps the audio in the format the output
+		// expects: 16-bit stereo at 44.1 kHz.
+		content += fmt.Sprintf("set synth.sample-rate %d\nset audio.file.format %s\nset synth.audio-channels %d\n",
+			outputSampleRate, outputFormat, outputChannels)
 	}
 	if _, err := io.WriteString(f, content); err != nil {
 		_ = f.Close()

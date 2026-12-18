@@ -4,6 +4,7 @@ package synth
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -42,9 +44,45 @@ func TestSynthHelperProcess(t *testing.T) {
 		helperShell(true, false, true)
 	case "ready-shell-ignore-quit":
 		helperShell(true, true, false)
+	case "ready-shell-audio":
+		helperAudio()
+	case "ready-shell-audio-late":
+		helperShellThenAudio()
 	default:
 		os.Exit(2)
 	}
+}
+
+// helperAudio writes raw bytes to descriptor 3 the way FluidSynth's file
+// driver writes PCM, then runs the shell.
+func helperAudio() {
+	if _, err := os.NewFile(3, "audio").WriteString("PCM!"); err != nil {
+		fmt.Fprintln(os.Stderr, "helper audio write:", err)
+	}
+	helperShell(true, false, false)
+}
+
+// helperShellThenAudio answers the readiness echo first and writes PCM to
+// descriptor 3 only 300 ms later, like a synthesizer that starts rendering
+// after playback begins.
+func helperShellThenAudio() {
+	fmt.Fprint(os.Stdout, "> ")
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if strings.HasPrefix(line, "echo ") {
+			fmt.Fprintln(os.Stdout, strings.TrimPrefix(line, "echo "))
+			time.Sleep(300 * time.Millisecond)
+			if _, err := os.NewFile(3, "audio").WriteString("PCM!"); err != nil {
+				fmt.Fprintln(os.Stderr, "helper audio write:", err)
+			}
+			continue
+		}
+		if line == "quit" {
+			os.Exit(0)
+		}
+	}
+	os.Exit(42)
 }
 
 // helperShell simulates FluidSynth's interactive shell. When prompt is true it
@@ -155,6 +193,17 @@ func testEnvironment(t *testing.T, mode string) (*startEnvironment, *commandCall
 	return env, call
 }
 
+// sinkFile returns a fresh, empty file standing in for the process's stdout.
+func sinkFile(t *testing.T) *os.File {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "stdout")
+	if err != nil {
+		t.Fatalf("creating stdout stand-in: %v", err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f
+}
+
 func writeSoundfont(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.sf2")
@@ -211,6 +260,9 @@ func TestStartSucceedsWithPinnedConfigAndCloseRequestsQuit(t *testing.T) {
 	}
 	if !reflect.DeepEqual(call.args, wantArgs) {
 		t.Fatalf("args = %#v, want %#v", call.args, wantArgs)
+	}
+	if len(call.cmd.ExtraFiles) != 0 {
+		t.Fatalf("stdout was passed to the child without --output: %v", call.cmd.ExtraFiles)
 	}
 	if call.configPath == "" {
 		t.Fatal("no private config passed with -f")
@@ -279,6 +331,187 @@ func TestStartPinsRequestedBankSelect(t *testing.T) {
 	defer session.Close()
 	if !strings.Contains(string(call.configData), "\nset synth.midi-bank-select mma\n") {
 		t.Fatalf("bank mode missing from private config: %q", call.configData)
+	}
+}
+
+func TestStartOutputFileUsesFileDriver(t *testing.T) {
+	sf := writeSoundfont(t)
+	env, call := testEnvironment(t, "ready-shell")
+	env.outs = func() ([]drivers.Out, error) {
+		return []drivers.Out{&fakePort{name: "FLUID Synth:" + call.portName()}}, nil
+	}
+	sink := sinkFile(t)
+	env.stdout = func() *os.File { return sink }
+
+	session, err := startWith(context.Background(), Options{SoundFont: sf, BankSelect: "mma", Output: "/tmp/render/song.flac"}, env)
+	if err != nil {
+		t.Fatalf("startWith: %v", err)
+	}
+	defer session.Close()
+	name := call.portName()
+	wantArgs := []string{
+		"-q",
+		"-a", "file",
+		"-r", "44100",
+		"-O", "s16",
+		"-o", "audio.file.name=/tmp/render/song.flac",
+		"-m", "alsa_seq",
+		"-p", name,
+		"-o", "midi.autoconnect=0",
+		"-f", call.configPath,
+		"--", sf,
+	}
+	if !reflect.DeepEqual(call.args, wantArgs) {
+		t.Fatalf("args = %#v, want %#v", call.args, wantArgs)
+	}
+	// A config file wins over -r and -O, so the format is pinned here as well.
+	wantConfig := fmt.Sprintf("set midi.portname %s\nset midi.autoconnect 0\nset synth.midi-channels 16\n"+
+		"set synth.midi-bank-select mma\nset synth.sample-rate 44100\nset audio.file.format s16\nset synth.audio-channels 1\n", name)
+	if string(call.configData) != wantConfig {
+		t.Fatalf("config = %q, want %q", call.configData, wantConfig)
+	}
+	if len(call.cmd.ExtraFiles) != 0 {
+		t.Fatalf("stdout was passed to the child for a file output: %v", call.cmd.ExtraFiles)
+	}
+	if data, _ := os.ReadFile(sink.Name()); len(data) != 0 {
+		t.Fatalf("stdout stand-in holds %d bytes, want none for a file output", len(data))
+	}
+	assertConfigDirEmpty(t, env.configDir)
+}
+
+func TestStartOutputStreamRelaysAudioBehindHeader(t *testing.T) {
+	sf := writeSoundfont(t)
+	env, call := testEnvironment(t, "ready-shell-audio")
+	env.outs = func() ([]drivers.Out, error) {
+		return []drivers.Out{&fakePort{name: "FLUID Synth:" + call.portName()}}, nil
+	}
+	sink := sinkFile(t)
+	env.stdout = func() *os.File { return sink }
+
+	session, err := startWith(context.Background(), Options{SoundFont: sf, Output: "-"}, env)
+	if err != nil {
+		t.Fatalf("startWith: %v", err)
+	}
+	defer session.Close()
+	name := call.portName()
+	wantArgs := []string{
+		"-q",
+		"-a", "file",
+		"-r", "44100",
+		"-O", "s16",
+		"-T", "raw",
+		"-o", "audio.file.name=/dev/fd/3",
+		"-m", "alsa_seq",
+		"-p", name,
+		"-o", "midi.autoconnect=0",
+		"-f", call.configPath,
+		"--", sf,
+	}
+	if !reflect.DeepEqual(call.args, wantArgs) {
+		t.Fatalf("args = %#v, want %#v", call.args, wantArgs)
+	}
+	if len(call.cmd.ExtraFiles) != 1 {
+		t.Fatalf("ExtraFiles = %v, want one descriptor", call.cmd.ExtraFiles)
+	}
+	// FluidSynth truncates what it opens, so it must never open stdout: the
+	// child's descriptor 3 has to be the relay pipe. Look at it through the
+	// child, because midi-kit closes its own copy of the pipe's write end
+	// once the child runs.
+	target, err := os.Readlink("/proc/" + strconv.Itoa(call.cmd.Process.Pid) + "/fd/3")
+	if err != nil {
+		t.Fatalf("inspecting the child's descriptor 3: %v", err)
+	}
+	if !strings.HasPrefix(target, "pipe:") {
+		t.Fatalf("the child's descriptor 3 is %q, want the audio pipe rather than stdout", target)
+	}
+	if !strings.Contains(string(call.configData), "set synth.sample-rate 44100\nset audio.file.format s16\nset synth.audio-channels 1\n") {
+		t.Fatalf("audio format not pinned in private config: %q", call.configData)
+	}
+
+	// Close returns only once every byte the child wrote reached stdout.
+	session.Close()
+	data, err := os.ReadFile(sink.Name())
+	if err != nil {
+		t.Fatalf("reading stdout stand-in: %v", err)
+	}
+	want := append(wavHeader(), []byte("PCM!")...)
+	if !bytes.Equal(data, want) {
+		t.Fatalf("stdout stand-in = %d bytes %x, want the WAV header followed by the child's PCM", len(data), data)
+	}
+	if call.cmd.ProcessState == nil || !call.cmd.ProcessState.Success() {
+		t.Fatalf("child did not exit through quit: %v", call.cmd.ProcessState)
+	}
+	assertConfigDirEmpty(t, env.configDir)
+}
+
+func TestStartOutputStreamStopsSynthWhenStdoutIsGone(t *testing.T) {
+	sf := writeSoundfont(t)
+	env, call := testEnvironment(t, "ready-shell-audio-late")
+	env.outs = func() ([]drivers.Out, error) {
+		return []drivers.Out{&fakePort{name: "FLUID Synth:" + call.portName()}}, nil
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	defer func() { _ = reader.Close(); _ = writer.Close() }()
+	env.stdout = func() *os.File { return writer }
+	env.closeTimeout = 100 * time.Millisecond
+
+	session, err := startWith(context.Background(), Options{SoundFont: sf, Output: "-"}, env)
+	if err != nil {
+		t.Fatalf("startWith: %v", err)
+	}
+	defer session.Close()
+	_ = reader.Close() // The program that read the stream has exited.
+
+	// The child's PCM arrives 300 ms later; the relay's write must fail.
+	select {
+	case <-session.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("synthesizer kept running after the stream's reader was gone")
+	}
+	err = session.ExitError()
+	if err == nil {
+		t.Fatalf("ExitError = nil after the stream could not be written; child state %v", call.cmd.ProcessState)
+	}
+	for _, want := range []string{"writing the audio stream to stdout", "broken pipe"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("ExitError = %q, want it to contain %q", err, want)
+		}
+	}
+	if call.cmd.ProcessState == nil || call.cmd.ProcessState.Success() {
+		t.Fatalf("child should have been killed once its audio could not be delivered: %v", call.cmd.ProcessState)
+	}
+	assertConfigDirEmpty(t, env.configDir)
+}
+
+func TestStartOutputStreamFailsWhenStdoutIsClosed(t *testing.T) {
+	env, call := testEnvironment(t, "ready-shell")
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	_ = reader.Close()
+	defer func() { _ = writer.Close() }()
+	env.stdout = func() *os.File { return writer }
+
+	_, err = startWith(context.Background(), Options{SoundFont: writeSoundfont(t), Output: "-"}, env)
+	if err == nil || !strings.Contains(err.Error(), "writing the WAV header to stdout") {
+		t.Fatalf("startWith returned %v, want a header write error", err)
+	}
+	if call.cmd.Process != nil {
+		t.Fatal("FluidSynth must not start when the header cannot be written")
+	}
+	assertConfigDirEmpty(t, env.configDir)
+}
+
+func TestWAVHeader(t *testing.T) {
+	want := []byte("RIFF\xff\xff\xff\xffWAVEfmt \x10\x00\x00\x00\x01\x00\x02\x00" +
+		"\x44\xac\x00\x00\x10\xb1\x02\x00\x04\x00\x10\x00data\xff\xff\xff\xff")
+	got := wavHeader()
+	if !bytes.Equal(got, want) {
+		t.Fatalf("wavHeader() = %x, want %x", got, want)
 	}
 }
 

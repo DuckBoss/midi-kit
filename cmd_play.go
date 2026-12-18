@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/signal"
@@ -34,6 +35,7 @@ type playOptions struct {
 	Verbose bool
 	Limit   int
 	Path    string
+	Output  string
 }
 
 func playCommand() *cli.Command {
@@ -47,8 +49,16 @@ your default audio output.
 
 A directory queues its top-level .mid and .midi files in filename order and
 plays each file completely before the next. Options such as --tracks, --speed
-and --limit apply to every file.`,
-		Flags: []cli.Flag{
+and --limit apply to every file.
+
+With --output, FluidSynth writes the audio to a file instead of playing it
+aloud. Pass a file name (the extension picks the format, such as .wav or
+.flac) or - for a WAV stream on stdout that other programs can read.
+Rendering takes as long as playback, and the status lines go to stderr:
+
+  midi-kit play --tracks 3 --soundfont sf.sf2 --output song.wav song.mid
+  midi-kit play --tracks 3 --soundfont sf.sf2 --output - song.mid | ffmpeg -i - song.mp3
+`, Flags: []cli.Flag{
 			&cli.StringFlag{Name: "port", Usage: "send to an existing MIDI port by name or number"},
 			&cli.StringFlag{Name: "soundfont", Usage: "SoundFont for automatic FluidSynth playback"},
 			&cli.StringFlag{Name: "bank-select", Usage: "FluidSynth bank selection (e.g. mma for OSRS)"},
@@ -57,6 +67,7 @@ and --limit apply to every file.`,
 			&cli.BoolFlag{Name: "dry-run", Usage: "print events without sending MIDI; previews every playlist file", DisableDefaultText: true},
 			&cli.BoolFlag{Name: "verbose", Usage: "print every message while playing", DisableDefaultText: true},
 			&cli.IntFlag{Name: "limit", Value: 200, Usage: "max events printed by --dry-run, 0 = all"},
+			&cli.StringFlag{Name: "output", Usage: "write the audio to PATH (.wav, .flac, ...) instead of playing it; - writes a WAV stream to stdout"},
 		},
 		Action: func(c *cli.Context) error {
 			if c.NArg() != 1 {
@@ -75,6 +86,7 @@ and --limit apply to every file.`,
 				Verbose: c.Bool("verbose"),
 				Limit:   c.Int("limit"),
 				Path:    c.Args().First(),
+				Output:  c.String("output"),
 			}
 			if err := opts.validate(); err != nil {
 				return err
@@ -101,7 +113,28 @@ func (opts playOptions) validate() error {
 	if opts.Port != "" && opts.Synth.BankSelect != "" {
 		return fmt.Errorf("--bank-select cannot be used with --port")
 	}
+	if opts.Port != "" && opts.Output != "" {
+		return fmt.Errorf("--output cannot be used with --port")
+	}
+	if opts.DryRun && opts.Output != "" {
+		return fmt.Errorf("--output cannot be used with --dry-run, which produces no audio")
+	}
+	if opts.Output != "" && (!synth.Supported() || !driver.Active()) {
+		return fmt.Errorf("--output requires automatic FluidSynth playback, which needs a MIDI-enabled build on Linux")
+	}
+	if opts.Output == "-" && stdoutIsTerminal() {
+		return fmt.Errorf("--output - writes audio to stdout, but stdout is a terminal; pipe it into ffmpeg or another player, redirect it to a file, or name a file with --output")
+	}
 	return nil
+}
+
+// statusWriter returns the stream for the status lines of play. With --output,
+// stdout carries audio only, so the lines go to stderr.
+func (opts playOptions) statusWriter() io.Writer {
+	if opts.Output != "" {
+		return os.Stderr
+	}
+	return os.Stdout
 }
 
 // errPlaylistStopped marks playback interrupted by an intentional cancel;
@@ -195,10 +228,11 @@ func playPlaylist(files []string, playlist bool, opts playOptions) error {
 		}
 	}()
 
+	status := opts.statusWriter()
 	var lastUsed []uint8
 	for i, path := range files {
 		if ctx.Err() != nil {
-			return stopError(ctx, playlist, path)
+			return stopError(ctx, playlist, path, status)
 		}
 
 		tl, selected, err := prepareTimeline(path, opts.Tracks, playlist)
@@ -209,34 +243,34 @@ func playPlaylist(files []string, playlist bool, opts playOptions) error {
 			return playlistError(playlist, path, errors.New("no playable events in the selected tracks"))
 		}
 		if ctx.Err() != nil {
-			return stopError(ctx, playlist, path)
+			return stopError(ctx, playlist, path, status)
 		}
 
 		if out == nil {
 			out, managed, err = startPlaybackOutput(ctx, opts, cancel)
 			if err != nil {
 				if errors.Is(err, context.Canceled) {
-					return stopError(ctx, playlist, path)
+					return stopError(ctx, playlist, path, status)
 				}
 				return playlistError(playlist, path, err)
 			}
 		}
 		if ctx.Err() != nil {
-			return stopError(ctx, playlist, path)
+			return stopError(ctx, playlist, path, status)
 		}
 
 		used := usedChannels(tl.Events)
 		lastUsed = used
 		if err := playOneFile(ctx, out, managed, path, tl, selected, used, opts, playlist); err != nil {
 			if errors.Is(err, errPlaylistStopped) {
-				return stopError(ctx, playlist, path)
+				return stopError(ctx, playlist, path, status)
 			}
 			return playlistError(playlist, path, err)
 		}
 
 		if ctx.Err() != nil {
 			silence(out, used)
-			return stopError(ctx, playlist, path)
+			return stopError(ctx, playlist, path, status)
 		}
 		if i == len(files)-1 {
 			break
@@ -254,14 +288,14 @@ func playPlaylist(files []string, playlist bool, opts playOptions) error {
 	return nil
 }
 
-// stopError reports intentional cancellation once. An unexpected context
-// cause, such as FluidSynth exiting, is returned with the current directory
-// entry's path.
-func stopError(ctx context.Context, playlist bool, path string) error {
+// stopError reports intentional cancellation once on the status stream. An
+// unexpected context cause, such as FluidSynth exiting, is returned with the
+// current directory entry's path.
+func stopError(ctx context.Context, playlist bool, path string, status io.Writer) error {
 	if cause := context.Cause(ctx); !errors.Is(cause, context.Canceled) {
 		return playlistError(playlist, path, cause)
 	}
-	fmt.Println("\nStopped.")
+	fmt.Fprintln(status, "\nStopped.")
 	return nil
 }
 
@@ -278,7 +312,9 @@ func startPlaybackOutput(ctx context.Context, opts playOptions, cancel context.C
 		err     error
 	)
 	if opts.Port == "" && synth.Supported() {
-		managed, err = synth.Start(ctx, opts.Synth)
+		synthOptions := opts.Synth
+		synthOptions.Output = opts.Output
+		managed, err = synth.Start(ctx, synthOptions)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -331,7 +367,8 @@ func playOneFile(ctx context.Context, out drivers.Out, managed *synth.Session, p
 	if managed != nil {
 		destination = "FluidSynth"
 	}
-	fmt.Printf("Playing %s (%s) on %q — %d events, %s (Ctrl-C to stop)\n",
+	status := opts.statusWriter()
+	fmt.Fprintf(status, "Playing %s (%s) on %q — %d events, %s (Ctrl-C to stop)\n",
 		path, scope, destination, len(tl.Events), formatDuration(tl.Duration))
 
 	start := time.Now()
@@ -359,7 +396,7 @@ func playOneFile(ctx context.Context, out drivers.Out, managed *synth.Session, p
 			return fmt.Errorf("sending MIDI: %w", err)
 		}
 		if opts.Verbose {
-			fmt.Printf("[%s] track %d  %s\n", ev.At.Round(time.Millisecond), ev.Track, describe(ev.Msg))
+			fmt.Fprintf(status, "[%s] track %d  %s\n", ev.At.Round(time.Millisecond), ev.Track, describe(ev.Msg))
 		}
 	}
 
@@ -386,7 +423,7 @@ func playOneFile(ctx context.Context, out drivers.Out, managed *synth.Session, p
 			}
 		}
 	}
-	fmt.Printf("Done in %s.\n", time.Since(start).Round(10*time.Millisecond))
+	fmt.Fprintf(status, "Done in %s.\n", time.Since(start).Round(10*time.Millisecond))
 	return nil
 }
 
