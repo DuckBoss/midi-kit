@@ -121,10 +121,13 @@ applies to the managed FluidSynth process, not an explicit `--port`.
 
 ### Render audio to a file
 
-Pass `--output PATH` to write the audio instead of playing it. The audio is
-rendered in real time with the same track selection, speed, SoundFont and
-bank-select mode as playback. FluidSynth picks the format from the file name
-extension (`.wav`, `.flac` and others) and overwrites an existing file.
+Pass `--output PATH` to write the audio instead of playing it, with the same
+track selection, speed, SoundFont and bank-select mode as playback. FluidSynth
+picks the format from the file name extension (`.wav`, `.flac` and others) and
+overwrites an existing file.
+
+A single MIDI file is written as fast as your computer can render it, not in
+real time:
 
 ```sh
 midi-kit play --tracks 3 --soundfont "soundfont.sf2" --output "track.wav" "song.mid"
@@ -136,6 +139,9 @@ convert or compress it:
 ```sh
 midi-kit play --tracks 3 --output - "song.mid" | ffmpeg -i - "track.mp3"
 ```
+
+The stream, and `--output PATH` for a directory of MIDI files, are rendered in
+real time, so they take as long as the audio they produce.
 
 With `--output`, status messages go to standard error, so the stream stays
 clean. `--output` cannot be combined with `--port` or `--dry-run`.

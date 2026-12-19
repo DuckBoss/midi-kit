@@ -53,8 +53,9 @@ and --limit apply to every file.
 
 With --output, FluidSynth writes the audio to a file instead of playing it
 aloud. Pass a file name (the extension picks the format, such as .wav or
-.flac) or - for a WAV stream on stdout that other programs can read.
-Rendering takes as long as playback, and the status lines go to stderr:
+.flac) or - for a WAV stream on stdout that other programs can read. The
+status lines go to stderr. A single file is rendered as fast as your
+computer allows; the stdout stream and directories take as long as playback:
 
   midi-kit play --tracks 3 --soundfont sf.sf2 --output song.wav song.mid
   midi-kit play --tracks 3 --soundfont sf.sf2 --output - song.mid | ffmpeg -i - song.mp3
@@ -67,7 +68,7 @@ Rendering takes as long as playback, and the status lines go to stderr:
 			&cli.BoolFlag{Name: "dry-run", Usage: "print events without sending MIDI; previews every playlist file", DisableDefaultText: true},
 			&cli.BoolFlag{Name: "verbose", Usage: "print every message while playing", DisableDefaultText: true},
 			&cli.IntFlag{Name: "limit", Value: 200, Usage: "max events printed by --dry-run, 0 = all"},
-			&cli.StringFlag{Name: "output", Usage: "write the audio to PATH (.wav, .flac, ...) instead of playing it; - writes a WAV stream to stdout"},
+			&cli.StringFlag{Name: "output", Usage: "write the audio to PATH (.wav, .flac, ...) as fast as possible instead of playing it; - writes a WAV stream to stdout in real time"},
 		},
 		Action: func(c *cli.Context) error {
 			if c.NArg() != 1 {
@@ -156,7 +157,59 @@ func cmdPlay(opts playOptions) error {
 	if opts.DryRun {
 		return previewPlaylist(files, source.IsDir, opts)
 	}
+	if rendersOffline(opts.Output, source.IsDir) {
+		return renderFile(source.Path, opts)
+	}
 	return playPlaylist(files, source.IsDir, opts)
+}
+
+// rendersOffline reports whether play renders the output file directly
+// instead of capturing real-time playback. Only a single MIDI file with an
+// output file name qualifies: the stdout stream must arrive as it is played,
+// and a directory is more than one MIDI file.
+// renderOptions names the output in the options FluidSynth renders to.
+func renderOptions(opts playOptions) synth.Options {
+	synthOptions := opts.Synth
+	synthOptions.Output = opts.Output
+	return synthOptions
+}
+
+func rendersOffline(output string, playlist bool) bool {
+	return output != "" && output != "-" && !playlist
+}
+
+// renderFile renders one file to opts.Output without playing it in real time.
+// A render that is interrupted leaves no output file behind.
+func renderFile(path string, opts playOptions) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	tl, selected, err := prepareTimeline(path, opts.Tracks, false)
+	if err != nil {
+		return err
+	}
+	if len(tl.Events) == 0 {
+		return errors.New("no playable events in the selected tracks")
+	}
+	scope := "all tracks"
+	if len(selected) > 0 {
+		scope = "tracks " + timeline.FormatTracks(selected)
+	}
+	status := opts.statusWriter()
+	fmt.Fprintf(status, "Rendering %s (%s) to %q — %d events, %s (Ctrl-C to stop)\n",
+		path, scope, opts.Output, len(tl.Events), formatDuration(tl.Duration))
+
+	start := time.Now()
+	if err := synth.Render(ctx, renderOptions(opts), tl, opts.Speed); err != nil {
+		// Only an interrupt is reported as a stop; a failed render keeps
+		// its cause.
+		if ctx.Err() == nil {
+			return err
+		}
+		return stopError(ctx, false, path, status)
+	}
+	fmt.Fprintf(status, "Done in %s.\n", time.Since(start).Round(10*time.Millisecond))
+	return nil
 }
 
 // prepareTimeline reads one file and builds its own whole-file timeline. Read
@@ -312,8 +365,7 @@ func startPlaybackOutput(ctx context.Context, opts playOptions, cancel context.C
 		err     error
 	)
 	if opts.Port == "" && synth.Supported() {
-		synthOptions := opts.Synth
-		synthOptions.Output = opts.Output
+		synthOptions := renderOptions(opts)
 		managed, err = synth.Start(ctx, synthOptions)
 		if err != nil {
 			return nil, nil, err

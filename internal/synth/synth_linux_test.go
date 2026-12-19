@@ -19,7 +19,11 @@ import (
 	"testing"
 	"time"
 
+	"gitlab.com/gomidi/midi/v2"
 	"gitlab.com/gomidi/midi/v2/drivers"
+	"gitlab.com/gomidi/midi/v2/smf"
+
+	"github.com/jason/midi-kit/internal/timeline"
 )
 
 // TestSynthHelperProcess is re-executed as a stand-in for fluidsynth.
@@ -48,9 +52,27 @@ func TestSynthHelperProcess(t *testing.T) {
 		helperAudio()
 	case "ready-shell-audio-late":
 		helperShellThenAudio()
+	case "render-write":
+		helperRender(false)
+	case "render-write-slow":
+		helperRender(true)
+	case "render-fail":
+		os.Exit(3)
 	default:
 		os.Exit(2)
 	}
+}
+
+// helperRender stands in for FluidSynth's fast render: it writes a short
+// stand-in audio file where -F points and exits.
+func helperRender(slow bool) {
+	if err := os.WriteFile(os.Getenv("MIDI_KIT_RENDER_OUTPUT"), []byte("RIFF....audio"), 0o644); err != nil {
+		os.Exit(4)
+	}
+	if slow {
+		time.Sleep(time.Hour)
+	}
+	os.Exit(0)
 }
 
 // helperAudio writes raw bytes to descriptor 3 the way FluidSynth's file
@@ -513,6 +535,175 @@ func TestWAVHeader(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Fatalf("wavHeader() = %x, want %x", got, want)
 	}
+}
+
+// renderTimeline is a short two-event playback.
+func renderTimeline() *timeline.Timeline {
+	return &timeline.Timeline{Events: []timeline.Event{
+		{At: 0, Msg: midi.NoteOn(0, 60, 100)},
+		{At: time.Second, Msg: midi.NoteOff(0, 60)},
+	}}
+}
+
+// renderEnvironment returns a test environment whose stand-in FluidSynth is
+// told which file to write through the environment. The MIDI file handed to
+// it is captured before midi-kit removes it.
+func renderEnvironment(t *testing.T, mode string) (*startEnvironment, *commandCall, *[]byte) {
+	t.Helper()
+	env, call := testEnvironment(t, mode)
+	var handedOver []byte
+	command := env.command
+	env.command = func(path string, args ...string) *exec.Cmd {
+		cmd := command(path, args...)
+		data, err := os.ReadFile(args[len(args)-1])
+		if err != nil {
+			t.Errorf("reading the MIDI file handed to FluidSynth: %v", err)
+		}
+		handedOver = data
+		cmd.Env = append(cmd.Env, "MIDI_KIT_RENDER_OUTPUT="+argValue(args, "-F"))
+		return cmd
+	}
+	return env, call, &handedOver
+}
+
+func TestRenderUsesFastRenderAndRemovesTemporaryMIDIFile(t *testing.T) {
+	sf := writeSoundfont(t)
+	env, call, handedOver := renderEnvironment(t, "render-write")
+	out := filepath.Join(t.TempDir(), "song.wav")
+
+	err := renderWith(context.Background(), Options{SoundFont: sf, BankSelect: "mma", Output: out}, renderTimeline(), 1, env)
+	if err != nil {
+		t.Fatalf("renderWith: %v", err)
+	}
+	if call.path != "/usr/bin/fluidsynth" {
+		t.Fatalf("command path = %q", call.path)
+	}
+	wantHead := []string{"-q", "-ni", "-r", "44100", "-O", "s16", "-F", out, "-o", "synth.midi-bank-select=mma", "--", sf}
+	if len(call.args) != len(wantHead)+1 || !reflect.DeepEqual(call.args[:len(wantHead)], wantHead) {
+		t.Fatalf("args = %#v, want %#v followed by the temporary MIDI file", call.args, wantHead)
+	}
+	temp := call.args[len(wantHead)]
+	if filepath.Dir(temp) != env.configDir || !strings.HasPrefix(filepath.Base(temp), "midi-kit-") || filepath.Ext(temp) != ".mid" {
+		t.Fatalf("temporary MIDI file = %q, want a private file in %q", temp, env.configDir)
+	}
+	if _, err := os.Stat(temp); !os.IsNotExist(err) {
+		t.Fatalf("temporary MIDI file still exists after the render: %v", err)
+	}
+
+	// FluidSynth receives exactly the playback: one track, the tempo, both events.
+	s, err := smf.ReadFrom(bytes.NewReader(*handedOver))
+	if err != nil {
+		t.Fatalf("the handed-over file is not a MIDI file: %v", err)
+	}
+	if len(s.Tracks) != 1 || len(s.Tracks[0]) != 4 {
+		t.Fatalf("handed-over file has %d messages in %d tracks, want 4 in 1", len(s.Tracks[0]), len(s.Tracks))
+	}
+	if got := string(s.Tracks[0][1].Message); got != string(midi.NoteOn(0, 60, 100)) {
+		t.Fatalf("first event = % X, want the note-on", got)
+	}
+	if s.Tracks[0][2].Delta != 1920 {
+		t.Fatalf("note-off delta = %d ticks, want 1920 (one second)", s.Tracks[0][2].Delta)
+	}
+	if data, err := os.ReadFile(out); err != nil || len(data) == 0 {
+		t.Fatalf("output file after the render: %q, %v", data, err)
+	}
+	assertConfigDirEmpty(t, env.configDir)
+}
+
+func TestRenderOmitsBankSelectWhenUnset(t *testing.T) {
+	sf := writeSoundfont(t)
+	env, call, _ := renderEnvironment(t, "render-write")
+	out := filepath.Join(t.TempDir(), "song.flac")
+
+	if err := renderWith(context.Background(), Options{SoundFont: sf, Output: out}, renderTimeline(), 1, env); err != nil {
+		t.Fatalf("renderWith: %v", err)
+	}
+	wantHead := []string{"-q", "-ni", "-r", "44100", "-O", "s16", "-F", out, "--", sf}
+	if len(call.args) != len(wantHead)+1 || !reflect.DeepEqual(call.args[:len(wantHead)], wantHead) {
+		t.Fatalf("args = %#v, want %#v followed by the temporary MIDI file", call.args, wantHead)
+	}
+	for _, arg := range call.args {
+		if strings.HasPrefix(arg, "synth.midi-bank-select") {
+			t.Fatalf("bank mode passed without --bank-select: %#v", call.args)
+		}
+	}
+}
+
+func TestRenderFailsWhenNoAudioWasWritten(t *testing.T) {
+	sf := writeSoundfont(t)
+	env, _, _ := renderEnvironment(t, "exit-now")
+	out := filepath.Join(t.TempDir(), "song.wav")
+
+	err := renderWith(context.Background(), Options{SoundFont: sf, Output: out}, renderTimeline(), 1, env)
+	if err == nil || !strings.Contains(err.Error(), "wrote no audio") || !strings.Contains(err.Error(), out) {
+		t.Fatalf("renderWith = %v, want an error naming the missing output %s", err, out)
+	}
+	assertConfigDirEmpty(t, env.configDir)
+}
+
+func TestRenderReportsFluidSynthFailure(t *testing.T) {
+	sf := writeSoundfont(t)
+	env, _, _ := renderEnvironment(t, "render-fail")
+	out := filepath.Join(t.TempDir(), "song.wav")
+
+	err := renderWith(context.Background(), Options{SoundFont: sf, Output: out}, renderTimeline(), 1, env)
+	if err == nil || !strings.Contains(err.Error(), "rendering "+out) || !strings.Contains(err.Error(), "exit status 3") {
+		t.Fatalf("renderWith = %v, want the exit status of FluidSynth", err)
+	}
+	assertConfigDirEmpty(t, env.configDir)
+}
+
+func TestRenderCancelRemovesIncompleteOutput(t *testing.T) {
+	sf := writeSoundfont(t)
+	env, call, _ := renderEnvironment(t, "render-write-slow")
+	out := filepath.Join(t.TempDir(), "song.wav")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		cancel()
+	}()
+
+	err := renderWith(ctx, Options{SoundFont: sf, Output: out}, renderTimeline(), 1, env)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("renderWith = %v, want context.Canceled", err)
+	}
+	if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
+		t.Fatalf("incomplete output still exists after the cancel: %v", statErr)
+	}
+	if call.cmd == nil || call.cmd.ProcessState == nil {
+		t.Fatal("child process was not reaped after the cancel")
+	}
+	assertConfigDirEmpty(t, env.configDir)
+}
+
+func TestRenderNeedsAnOutputFile(t *testing.T) {
+	for _, output := range []string{"", "-"} {
+		env, call, _ := renderEnvironment(t, "render-write")
+		err := renderWith(context.Background(), Options{SoundFont: writeSoundfont(t), Output: output}, renderTimeline(), 1, env)
+		if err == nil || !strings.Contains(err.Error(), "needs an output file") {
+			t.Fatalf("renderWith with output %q = %v, want it refused", output, err)
+		}
+		if call.cmd != nil {
+			t.Fatalf("FluidSynth started for output %q", output)
+		}
+		assertConfigDirEmpty(t, env.configDir)
+	}
+}
+
+func TestRenderMissingDependency(t *testing.T) {
+	env, call, _ := renderEnvironment(t, "render-write")
+	env.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	out := filepath.Join(t.TempDir(), "song.wav")
+
+	err := renderWith(context.Background(), Options{SoundFont: writeSoundfont(t), Output: out}, renderTimeline(), 1, env)
+	if err == nil || !strings.Contains(err.Error(), "fluidsynth") {
+		t.Fatalf("renderWith without fluidsynth = %v, want an install hint", err)
+	}
+	if call.cmd != nil {
+		t.Fatal("command must not start when fluidsynth is missing")
+	}
+	assertConfigDirEmpty(t, env.configDir)
 }
 
 func TestStartRequiresReadyMarkerBeforePort(t *testing.T) {

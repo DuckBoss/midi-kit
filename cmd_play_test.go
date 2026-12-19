@@ -105,3 +105,33 @@ func TestPlayStatusFollowsOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestPlayRendersOfflineOnlyForASingleFileAndAnOutputFile(t *testing.T) {
+	tests := []struct {
+		output   string
+		playlist bool
+		offline  bool
+	}{
+		{output: "song.wav", offline: true},
+		{output: "song.flac", offline: true},
+		{output: "song.wav", playlist: true, offline: false},
+		{output: "-", offline: false},
+		{output: "", offline: false},
+	}
+	for _, tt := range tests {
+		if got := rendersOffline(tt.output, tt.playlist); got != tt.offline {
+			t.Fatalf("rendersOffline(%q, playlist=%t) = %t, want %t", tt.output, tt.playlist, got, tt.offline)
+		}
+	}
+}
+
+func TestPlayRenderOptionsNameTheOutput(t *testing.T) {
+	got := renderOptions(playOptions{
+		Output: "song.wav",
+		Synth:  synth.Options{SoundFont: "piano.sf2", BankSelect: "mma"},
+	})
+	want := synth.Options{SoundFont: "piano.sf2", BankSelect: "mma", Output: "song.wav"}
+	if got != want {
+		t.Fatalf("renderOptions() = %#v, want %#v", got, want)
+	}
+}

@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"gitlab.com/gomidi/midi/v2/drivers"
+
+	"github.com/jason/midi-kit/internal/timeline"
 )
 
 const (
@@ -86,10 +88,7 @@ func startWith(ctx context.Context, opts Options, env *startEnvironment) (*Sessi
 
 	fluid, err := env.lookPath("fluidsynth")
 	if err != nil {
-		return nil, errors.New(`automatic FluidSynth playback requires "fluidsynth" on PATH, but it was not found.
-
-Install it (Fedora: sudo dnf install fluidsynth; Debian/Ubuntu: sudo apt install fluidsynth),
-or select an existing synthesizer MIDI port instead`)
+		return nil, missingFluidSynth()
 	}
 
 	sf, err := resolveSoundfont(opts.SoundFont, env.defaults)
@@ -221,6 +220,93 @@ or select an existing synthesizer MIDI port instead`)
 // resolveSoundfont validates an explicit path or finds a system SoundFont.
 // An explicit path is converted to an absolute path in the error and the
 // returned value.
+// missingFluidSynth explains how to get FluidSynth or work around its absence.
+func missingFluidSynth() error {
+	return errors.New(`automatic FluidSynth playback requires "fluidsynth" on PATH, but it was not found.
+
+Install it (Fedora: sudo dnf install fluidsynth; Debian/Ubuntu: sudo apt install fluidsynth),
+or select an existing synthesizer MIDI port instead`)
+}
+
+// Render writes the playback of tl to the file named by opts.Output as fast
+// as FluidSynth can compute it. The timeline is handed over as a private
+// one-track MIDI file, which is removed afterwards. No MIDI port is opened.
+func Render(ctx context.Context, opts Options, tl *timeline.Timeline, speed float64) error {
+	return renderWith(ctx, opts, tl, speed, defaultEnvironment())
+}
+
+func renderWith(ctx context.Context, opts Options, tl *timeline.Timeline, speed float64, env *startEnvironment) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("rendering %s: %w", opts.Output, err)
+	}
+	if err := opts.Validate(); err != nil {
+		return err
+	}
+	if opts.Output == "" || opts.Output == "-" {
+		return errors.New("rendering needs an output file")
+	}
+
+	fluid, err := env.lookPath("fluidsynth")
+	if err != nil {
+		return missingFluidSynth()
+	}
+	sf, err := resolveSoundfont(opts.SoundFont, env.defaults)
+	if err != nil {
+		return err
+	}
+
+	// The caller's cancellation ends the render; the incomplete output file
+	// must not be mistaken for a finished one.
+	midiFile, err := os.CreateTemp(env.configDir, "midi-kit-*.mid")
+	if err != nil {
+		return fmt.Errorf("creating the temporary MIDI file: %w", err)
+	}
+	defer func() { _ = os.Remove(midiFile.Name()) }()
+	if err := tl.Encode(midiFile, speed); err != nil {
+		_ = midiFile.Close()
+		return fmt.Errorf("encoding the playback for FluidSynth: %w", err)
+	}
+	if err := midiFile.Close(); err != nil {
+		return fmt.Errorf("writing the temporary MIDI file: %w", err)
+	}
+
+	// -ni renders the MIDI file to the audio file and exits, without a shell
+	// or an audio server. -q keeps FluidSynth silent on a normal render; its
+	// errors still reach stderr.
+	args := []string{"-q", "-ni", "-r", strconv.Itoa(outputSampleRate), "-O", outputFormat, "-F", opts.Output}
+	if opts.BankSelect != "" {
+		args = append(args, "-o", "synth.midi-bank-select="+opts.BankSelect)
+	}
+	args = append(args, "--", sf, midiFile.Name())
+	cmd := env.command(fluid, args...)
+	prepareCommand(cmd)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("starting FluidSynth: %w", err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+
+	select {
+	case err := <-exited:
+		if err != nil {
+			return fmt.Errorf("rendering %s: %w", opts.Output, err)
+		}
+	case <-ctx.Done():
+		terminateProcess(cmd.Process)
+		<-exited
+		_ = os.Remove(opts.Output)
+		return ctx.Err()
+	}
+
+	// FluidSynth reports a file it cannot open on stderr and still exits 0,
+	// so the result is checked directly.
+	info, err := os.Stat(opts.Output)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return fmt.Errorf("FluidSynth wrote no audio to %s", opts.Output)
+	}
+	return nil
+}
+
 func resolveSoundfont(supplied string, defaults []string) (string, error) {
 	if supplied != "" {
 		abs, err := filepath.Abs(supplied)
